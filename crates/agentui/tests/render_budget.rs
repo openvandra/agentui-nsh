@@ -96,5 +96,13 @@ fn bounded_render_commits() {
         samples.sort();
         worst = worst.max(samples[1]);
     }
-    assert!(worst < 16_000, "slowest median {worst} us");
+    // A shared CI machine names a wider limit, as in frame_budget.
+    let limit = std::env::var("AGENTUI_FRAME_BUDGET_MS").map_or(16.0, |ms| {
+        ms.parse::<f64>()
+            .expect("AGENTUI_FRAME_BUDGET_MS is milliseconds")
+    });
+    assert!(
+        (worst as f64) < limit * 1000.0,
+        "slowest median {worst} us, limit {limit} ms"
+    );
 }

@@ -2372,7 +2372,7 @@ fn holding_a_sidebar_row_on_touch_opens_its_menu() {
         assert!(app.screen().shows("nav:0:none"));
         app.press(target).unwrap();
         app.settle();
-        app.wait_for("nav:1:retry").unwrap();
+        app.wait_for("text:nav:1:retry").unwrap();
         assert!(app.screen().shows("nav:1:retry"));
         assert_eq!(app.screen().count(rename).unwrap(), 0);
     }
