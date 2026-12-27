@@ -597,3 +597,117 @@ fn a_diagram_waits_for_the_reply_to_end() {
     app.wait_for("text:asked:1").unwrap();
     app.wait_for("role:image[Diagram]").unwrap();
 }
+
+#[component]
+fn StreamingOpenFenceFindInScroller() -> impl IntoElement {
+    let mut initial = String::from("Streaming output:\n\n```ts\n");
+    for i in 1..=40 {
+        if i == 30 {
+            initial.push_str("export const value30 = 30; // amberneedle\n");
+        } else {
+            initial.push_str(&format!("export const value{i} = {i};\n"));
+        }
+    }
+    let needle = "amberneedle";
+    let match_start = initial
+        .find(needle)
+        .expect("needle in open fence")
+        .min(initial.len());
+    let utf16_start = initial[..match_start].encode_utf16().count();
+    let utf16_end = utf16_start + needle.encode_utf16().count();
+    let content = signal(SharedString::from(initial));
+    let find_match = signal(None::<components::MarkdownMatch>);
+    let find_query = signal(None::<SharedString>);
+
+    view()
+        .size_full()
+        .flex_col()
+        .child(
+            view()
+                .flex_row()
+                .gap_2()
+                .child(
+                    nsh_base::button()
+                        .test_id("find")
+                        .on_press(move || {
+                            find_query.set(Some(SharedString::from(needle)));
+                            find_match.set(Some(components::MarkdownMatch {
+                                start: utf16_start,
+                                end: utf16_end,
+                            }));
+                        })
+                        .child("Find"),
+                )
+                .child(
+                    nsh_base::button()
+                        .test_id("close-fence")
+                        .on_press(move || {
+                            content.update(|s| {
+                                *s = SharedString::from(format!("{s}```\n\nFinished."));
+                            });
+                        })
+                        .child("Close"),
+                ),
+        )
+        .child(
+            view().flex_1().min_h_0().child(
+                agentui::ui::message_scroller()
+                    .keys(vec![SharedString::from("reply")])
+                    .render_item(move |_: &agentui::ui::MessageScrollerRow| {
+                        view().w(px(640.0)).child(
+                            components::markdown()
+                                .test_id(Some(SharedString::from("md")))
+                                .streaming(true)
+                                .find_match(move || find_match.get())
+                                .find_query(move || find_query.get())
+                                .children(move || content.get()),
+                        )
+                    }),
+            ),
+        )
+}
+
+#[test]
+fn streaming_open_fence_search_reveals_and_keeps_highlight_after_closing() {
+    let root =
+        Root::of::<StreamingOpenFenceFindInScroller>().tokens(agentui::theme::snapshot_tokens());
+    let mut config = EngineConfig::new(root);
+    config.viewport = Size::new(px(900.0), px(700.0));
+    let mut app = Headless::start(config).expect("the engine starts");
+
+    // While streaming before search, the 40-line open fence is folded past 12 lines.
+    app.wait_for("role:button[Show all 40 lines]").unwrap();
+    assert!(!app.screen().shows("value30 = 30"));
+    assert!(!app.screen().shows("amberneedle"));
+
+    // Matching inside the unclosed fence expands it and highlights the matched term.
+    app.press("id:find").unwrap();
+    app.wait_for("text:/value30 = 30/").unwrap();
+    app.wait_for_gone("role:button[Show all 40 lines]", Duration::from_secs(5))
+        .unwrap();
+    app.wait_until("open fence highlight", Duration::from_secs(5), |s| {
+        s.span_style("text:amberneedle")
+            .ok()
+            .and_then(|st| st.background)
+            .is_some()
+    })
+    .unwrap();
+
+    // Closing the fence keeps the revealed line expanded and highlighted.
+    app.press("id:close-fence").unwrap();
+    app.wait_for("text:Finished.").unwrap();
+    app.wait_for("text:/value30 = 30/").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("role:button[Show all 40 lines]")
+            .unwrap(),
+        0
+    );
+    app.wait_until("closed fence highlight", Duration::from_secs(5), |s| {
+        s.span_style("text:amberneedle")
+            .ok()
+            .and_then(|st| st.background)
+            .is_some()
+    })
+    .unwrap();
+}

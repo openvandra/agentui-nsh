@@ -1,6 +1,6 @@
 //! AgentTurnFooter and its parts: agentui's
-//! `src/components/agent-turn-footer.tsx`, written by hand (tools/tsx2rs
-//!, "The turn's family by hand"): under a turn once it has
+//! `src/components/agent-turn-footer.tsx`, written by hand: under a turn
+//! once it has
 //! ended, what the reader can do with it, then the turn's facts.
 // tsx2rs-override: src/components/agent-turn-footer.tsx#AgentTurnFooter
 // source-sha256: 1fec887c34e62aed72c458abad893db66d1a23021661f5d55e516b652329714b
@@ -36,7 +36,7 @@ use nsh_core::{
 };
 
 use crate::popup::PopupParts;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::style::PartTestId;
 use crate::theme::{color, number};
 use crate::ui::dropdown_menu::{DropdownMenuSide, dropdown_menu};
@@ -735,7 +735,7 @@ pub fn AgentTurnInfo(props: AgentTurnInfoProps) -> impl IntoElement {
                                     popup,
                                     move |_| Some(label()),
                                     Prop::new(None),
-                                    scroll()
+                                    page_scroll()
                                         .gap_3()
                                         .child(props.details.place(|element| element)),
                                 )
@@ -750,7 +750,7 @@ pub fn AgentTurnInfo(props: AgentTurnInfoProps) -> impl IntoElement {
                                             .offset(|| px(4.0))
                                             .z_index(50)
                                             .child(
-                                                scroll()
+                                                page_scroll()
                                                     .popup_dialog()
                                                     .optional_label(move || Some(label()))
                                                     .z_index(50)

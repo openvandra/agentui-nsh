@@ -284,6 +284,7 @@ pub fn InputGroupAddon(props: InputGroupAddonProps) -> impl IntoElement {
     view()
         .role(AccessibilityRole::Group)
         .focusable(false)
+        .accessible(false)
         .on_press(move || {
             if let Some(g) = field_group {
                 g.focus()

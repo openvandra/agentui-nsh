@@ -1,5 +1,5 @@
-//! agentui's toasts, the runtime crate::ui::toast calls (written by hand:
-//!, "Toast"). base-ui's toast manager (agentui's
+//! agentui's toasts, the runtime crate::ui::toast calls (written by hand).
+//! base-ui's toast manager (agentui's
 //! `toast`: `add`, `update`, `close`, `promise`) over nsh-base's
 //! [`nsh_base::ToastManager`] (ordered storage, enter, timeout, pause and
 //! exit), and the Toaster's viewport: nsh-base's [`nsh_base::toast_stack`]
@@ -712,7 +712,8 @@ fn toaster_impl(
         .style_with(move |s| {
             let safe = safe_area();
             let s = if phone {
-                s.left(px(look.edge)).right(px(look.edge))
+                let (left, right) = crate::style::safe_sides();
+                s.left(px(left + look.edge)).right(px(right + look.edge))
             } else {
                 s.right(px(look.edge + inset_end())).w(px(look.width))
             };

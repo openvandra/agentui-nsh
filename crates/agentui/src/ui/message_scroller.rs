@@ -1,7 +1,6 @@
 //! MessageScroller, MessageScrollerPart and MessageScrollerNear: agentui's
 //! `src/components/ui/message-scroller.tsx` (over
-//! `src/lib/message-scroller-primitive.tsx`), written by hand
-//!. agentui keeps
+//! `src/lib/message-scroller-primitive.tsx`), written by hand. agentui keeps
 //! the reader's place by hand: a pin holding the end, windowing, scroll
 //! compensation, a sent message's anchor and the space kept under it for
 //! its reply. Here nsh's virtualized List does what it can natively (rows
@@ -76,6 +75,11 @@ pub struct MessageScrollerState {
     pub scroll_offset: f64,
     /// The content's height, in points.
     pub content_height: f64,
+    /// The viewport's height, in points.
+    pub viewport_height: f64,
+    /// Whether all current rows have been measured and their combined height is
+    /// strictly less than the viewport's height.
+    pub underfilled: bool,
 }
 
 /// What a [`MessageScroller`] asks its renderer for: a message's key.
@@ -143,7 +147,7 @@ struct Places {
     parts: HashMap<SharedString, HashMap<SharedString, ElementRef>>,
     heights: HashMap<SharedString, f32>,
     seen: HashSet<SharedString>,
-    previous: Vec<SharedString>,
+    positions: HashMap<SharedString, usize>,
     watchers: Vec<Rc<Watcher>>,
     checking: bool,
     recheck: bool,
@@ -280,7 +284,12 @@ struct ScrollerContext(Weak<Scroller>);
 
 impl Scroller {
     fn index_of(&self, id: &str) -> Option<usize> {
-        self.keys.with_untracked(|k| k.iter().position(|k| k == id))
+        let cached = self.places.borrow().positions.get(id).copied();
+        self.keys.with_untracked(|keys| {
+            cached
+                .filter(|&i| keys.get(i).is_some_and(|k| k == id))
+                .or_else(|| keys.iter().position(|k| k == id))
+        })
     }
 
     fn release_end(&self) {
@@ -337,21 +346,32 @@ impl Scroller {
 
     /// A newly inserted `anchor` goes to the top (agentui's `scrollAnchor`).
     fn keys_changed(&self, anchor: Option<SharedString>) {
-        let keys = self.keys.get_untracked();
-        let previous = std::mem::replace(&mut self.places.borrow_mut().previous, keys.clone());
+        let fresh = self.keys.with_untracked(|keys| {
+            let mut p = self.places.borrow_mut();
+            let fresh = anchor.as_ref().is_some_and(|id| {
+                !p.seen.contains(id) && !p.positions.contains_key(id) && keys.contains(id)
+            });
+            let positions: HashMap<_, _> = keys
+                .iter()
+                .enumerate()
+                .map(|(i, k)| (k.clone(), i))
+                .collect();
+            p.heights.retain(|key, _| positions.contains_key(key));
+            p.seen.retain(|key| positions.contains_key(key));
+            if anchor.is_some() {
+                p.seen.extend(keys.iter().cloned());
+            }
+            p.positions = positions;
+            fresh
+        });
         let Some(id) = anchor else {
             return;
-        };
-        let fresh = {
-            let p = self.places.borrow();
-            keys.contains(&id) && !p.seen.contains(&id) && !previous.contains(&id)
         };
         if fresh {
             self.places.borrow_mut().pending_anchor = true;
             self.active_anchor.set(Some(id));
             self.update_spacer();
         }
-        self.places.borrow_mut().seen.extend(keys);
         self.align_anchor();
     }
 
@@ -618,6 +638,42 @@ impl Scroller {
         self.check_near();
     }
 
+    fn update_layout_state(self: &Rc<Self>, force: bool) {
+        let (viewport, underfilled) = {
+            let p = self.places.borrow();
+            if p.disposed {
+                return;
+            }
+            let viewport = p.viewport_height;
+            if viewport <= 0.0 {
+                (0.0, false)
+            } else {
+                let fits = self.keys.with_untracked(|keys| {
+                    let mut sum = 0.0;
+                    keys.iter().all(|key| {
+                        p.heights.get(key).is_some_and(|h| {
+                            sum += h;
+                            sum < viewport
+                        })
+                    })
+                });
+                (viewport as f64, fits)
+            }
+        };
+        let changed = self.state.with_untracked(|s| {
+            (s.viewport_height - viewport).abs() > 0.5 || s.underfilled != underfilled
+        });
+        if changed {
+            self.state.update(|s| {
+                s.viewport_height = viewport;
+                s.underfilled = underfilled;
+            });
+        }
+        if (changed || force) && self.reports.get_untracked() {
+            self.measure(None);
+        }
+    }
+
     fn on_layout(self: &Rc<Self>, height: f32, initial: Option<MessageScrollerPosition>) {
         let resized = {
             let mut p = self.places.borrow_mut();
@@ -648,6 +704,7 @@ impl Scroller {
             });
         }
         self.update_spacer();
+        self.update_layout_state(false);
         let restore = {
             let mut p = self.places.borrow_mut();
             if p.disposed {
@@ -873,7 +930,10 @@ pub fn MessageScroller(
         effect(move || {
             keys.with(|_| ());
             let anchor = props.scroll_anchor.get();
-            untracked(|| scroller.update_spacer());
+            untracked(|| {
+                scroller.update_spacer();
+                scroller.update_layout_state(true);
+            });
             let me = Rc::downgrade(&scroller);
             set_timeout(Duration::ZERO, move || {
                 if let Some(me) = me.upgrade()
@@ -941,9 +1001,9 @@ pub fn MessageScroller(
     // list's, run on the list's static config) takes a config whose only
     // field is a threshold, or leaves it as it is.
     let mut follow =
-        crate::scroll::virtual_list(|| 0usize, |_: Position| view()).follow_end(px(f32::MAX));
+        crate::scroll::page_list(|| 0usize, |_: Position| view()).follow_end(px(f32::MAX));
     let follow = *follow.config();
-    let mut list_el = crate::scroll::virtual_list(move || keys.with(Vec::len), row);
+    let mut list_el = crate::scroll::page_list(move || keys.with(Vec::len), row);
     list_el = list_el.layout(
         move || spacer.get() <= 0.0 && holding.get(),
         move |c, on: bool| {
@@ -1088,6 +1148,7 @@ fn message_row(
                     p.heights.insert(id, height);
                 }
                 me.update_spacer();
+                me.update_layout_state(false);
                 me.align_part();
             })
             // agentui's `data-highlighted:bg-accent animate-highlight`, under the content.
@@ -1324,6 +1385,10 @@ pub fn MessageScrollerButton(
         .min_w_0()
         .overflow_hidden()
         .on_press(move || {
+            // While a message is typed, the tap only puts the keyboard away.
+            if untracked(crate::scroll::typing) {
+                return dismiss_keyboard();
+            }
             if let Some(s) = scroller_of(props.scroller.get_untracked()) {
                 if start() {
                     s.scroll_to_start();

@@ -9,6 +9,8 @@ export type MessageScrollerState = {
   distance: number;
   scrollOffset: number;
   contentHeight: number;
+  viewportHeight: number;
+  underfilled: boolean;
 };
 
 export type MessageScrollerHandle = {

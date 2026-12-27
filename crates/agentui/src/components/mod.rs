@@ -150,3 +150,4 @@ pub use voice_mode::*;
 // `BrowserElement` is browser_web's, not the element `#[component] Browser` makes
 // (`browser::BrowserElement`).
 pub use browser_web::BrowserElement;
+mod source_index;

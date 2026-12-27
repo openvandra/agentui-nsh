@@ -21,7 +21,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 use crate::{
     platform::{idiom, is_desktop},
     popup::{Popup, PopupParts},
@@ -1144,7 +1144,7 @@ pub fn ComposerSelectList(
             },
         ))
         .child(
-            scroll()
+            popup_scroll()
                 .role(AccessibilityRole::Listbox)
                 .optional_label(move || props.accessibility_label.get())
                 .part_test_id(props.test_id)

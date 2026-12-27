@@ -12,6 +12,7 @@ test("CodeViewer FindInLongFile: query changes preserve app line computations an
   await app.type("id:code-find", "");
   await app.keyboard.press("mod+a");
   await app.type("id:code-find", "zebra");
+  await app.waitUntil(() => app.texts().includes("1 of 1"));
   expect(app.texts()).toContain("1 of 1");
   await app.press("role:button[Read work]");
   expect(app.accessibility("id:work")!.name).toBe(before);
@@ -20,9 +21,11 @@ test("CodeViewer FindInLongFile: query changes preserve app line computations an
 test("CodeViewer LongPaste: plain log facts find line and caller quote action remain available", async () => {
   using app = await open("./fixtures/code-long.tsx", options);
   await app.press("role:button[Log]");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("4,812 lines")));
   expect(app.texts().some((t) => t.includes("4,812 lines") && t.includes("212 KB"))).toBe(true);
   await app.press("role:button[Find]");
   await app.type("id:code-find", "Error");
+  await app.waitUntil(() => app.texts().includes("1 of 3"));
   expect(app.texts()).toContain("1 of 3");
   expect(app.texts().some((t) => t.includes("Line 1,204"))).toBe(true);
   expect(app.count("role:button[Quote lines]")).toBe(1);

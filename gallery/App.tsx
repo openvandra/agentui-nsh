@@ -1,5 +1,5 @@
-// The gallery: every component in every state, light and dark (
-// step 4). Pages are listed in pages/index.ts (scripts/index.ts writes it).
+// The gallery: every component in every state, light and dark.
+// Pages are listed in pages/index.ts (scripts/index.ts writes it).
 // Wide screens show the page list beside the page; phones show one at a time.
 import { colorScheme, mount, platform, safeArea, Scroll, setColorScheme, signal, View } from "nsh";
 import { Window } from "nsh/desktop";

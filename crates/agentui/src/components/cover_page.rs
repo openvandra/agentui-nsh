@@ -15,7 +15,7 @@
 use nsh_core::{LineHeight, prelude::*};
 
 use crate::popup::PopupParts;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 
 use crate::{
     style::PartTestId,
@@ -262,7 +262,13 @@ pub fn CoverPage(props: CoverPageProps, cx: Scope<CoverPageEvent>) -> impl IntoE
                     .absolute()
                     .style_with(move |s| {
                         let (b, top, bottom, _) = place.get();
-                        s.rounded(px(b.radius.unwrap_or(0.0)))
+                        // As far as it reaches under what the system keeps at
+                        // the sides: not at all in a pane already clear of it.
+                        let (left, right) = crate::style::safe_sides();
+                        let past = window().width.0 - b.x - b.width;
+                        s.pl(px((left - b.x).max(0.0)))
+                            .pr(px((right - past).max(0.0)))
+                            .rounded(px(b.radius.unwrap_or(0.0)))
                             .overflow_hidden()
                             .left(px(b.x))
                             .top(px(b.y))
@@ -433,7 +439,7 @@ pub struct CoverPageBodyProps {
 /// agentui's `CoverPageBody`: what scrolls, to the page's foot.
 #[component]
 pub fn CoverPageBody(props: CoverPageBodyProps) -> impl IntoElement {
-    scroll()
+    page_scroll()
         .part_test_id(props.test_id)
         .min_h_0()
         .flex_1()

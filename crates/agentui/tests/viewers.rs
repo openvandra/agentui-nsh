@@ -1879,6 +1879,167 @@ fn a_remote_page_connects_maps_presses_and_answers_dialogs() {
     );
 }
 
+#[component]
+fn SilentRemoteDialog() -> impl IntoElement {
+    let remote = signal(components::BrowserRemote {
+        dialog: Some(components::BrowserRemoteDialog {
+            r#type: components::BrowserRemoteDialogType::Confirm,
+            message: "Proceed without reply?".into(),
+            default_text: None,
+        }),
+        ..Default::default()
+    });
+    let sent = signal(Vec::<SharedString>::new());
+    let frame_count = signal(0u32);
+    view()
+        .w(px(400.0))
+        .gap_2()
+        .child(
+            nsh_base::button()
+                .test_id("next-frame")
+                .on_press(move || {
+                    let n = frame_count.get_untracked() + 1;
+                    frame_count.set(n);
+                    remote.update(|r| {
+                        r.frame = Some(components::BrowserRemoteFrame {
+                            width: 800.0,
+                            height: 600.0,
+                            surface_key: Some(format!("f-{n}").into()),
+                            ..Default::default()
+                        });
+                    });
+                })
+                .child(text("Next frame")),
+        )
+        .child(
+            components::browser_remote_page()
+                .title("Silent remote")
+                .host("example.com")
+                .remote(move || remote.get())
+                .h(px(300.0))
+                .on_input(move |i: &components::BrowserRemoteInput| {
+                    // Intentionally NEVER clears remote.dialog to simulate a hung/offline remote.
+                    if i.r#type == "dialog" {
+                        sent.update(|s| {
+                            s.push(format!("dialog {}", i.accept == Some(true)).into())
+                        });
+                    }
+                }),
+        )
+        .child(text(move || sent.get().join(", ")))
+}
+
+#[test]
+fn remote_dialog_closes_locally_on_escape_even_when_remote_never_clears_it() {
+    let mut app = start_mac::<SilentRemoteDialog>();
+    app.wait_for("text:Proceed without reply?").unwrap();
+    // Escape declines (accept=false) and dismisses locally even though remote.dialog stays Some.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(
+        "text:Proceed without reply?",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    app.wait_for("text:dialog false").unwrap();
+    // Incoming video frames while remote.dialog is still unchanged must not reopen it.
+    app.press("id:next-frame").unwrap();
+    app.wait(std::time::Duration::from_millis(80)).unwrap();
+    assert_eq!(
+        app.screen().count("text:Proceed without reply?").unwrap(),
+        0
+    );
+}
+
+#[component]
+fn ConsecutiveRemotePrompts() -> impl IntoElement {
+    let remote = signal(components::BrowserRemote {
+        dialog: Some(components::BrowserRemoteDialog {
+            r#type: components::BrowserRemoteDialogType::Prompt,
+            message: "First prompt?".into(),
+            default_text: Some("init".into()),
+        }),
+        ..Default::default()
+    });
+    let sent = signal(Vec::<SharedString>::new());
+    let frame_count = signal(0u32);
+    view()
+        .w(px(400.0))
+        .gap_2()
+        .child(
+            nsh_base::button()
+                .test_id("next-frame")
+                .on_press(move || {
+                    let n = frame_count.get_untracked() + 1;
+                    frame_count.set(n);
+                    remote.update(|r| {
+                        r.frame = Some(components::BrowserRemoteFrame {
+                            width: 800.0,
+                            height: 600.0,
+                            surface_key: Some(format!("pf-{n}").into()),
+                            ..Default::default()
+                        });
+                    });
+                })
+                .child(text("Next frame")),
+        )
+        .child(
+            nsh_base::button()
+                .test_id("second-dialog")
+                .on_press(move || {
+                    remote.update(|r| {
+                        r.dialog = Some(components::BrowserRemoteDialog {
+                            r#type: components::BrowserRemoteDialogType::Prompt,
+                            message: "Second prompt?".into(),
+                            default_text: Some("two".into()),
+                        });
+                    });
+                })
+                .child(text("Second dialog")),
+        )
+        .child(
+            components::browser_remote_page()
+                .title("Prompt remote")
+                .host("example.com")
+                .remote(move || remote.get())
+                .h(px(300.0))
+                .on_input(move |i: &components::BrowserRemoteInput| {
+                    if i.r#type == "dialog" {
+                        let ans = format!(
+                            "{}:{}",
+                            i.accept == Some(true),
+                            i.text.as_deref().unwrap_or("")
+                        );
+                        sent.update(|s| s.push(ans.into()));
+                    }
+                }),
+        )
+        .child(text(move || sent.get().join("|")))
+}
+
+#[test]
+fn remote_dialog_preserves_prompt_input_across_frames_and_opens_consecutive_dialogs() {
+    let mut app = start_mac::<ConsecutiveRemotePrompts>();
+    app.wait_for("text:First prompt?").unwrap();
+    app.type_text("id:remote-prompt", "-typed").unwrap();
+    // Video frame arrives while typing: typed prompt input must not be lost.
+    app.press("id:next-frame").unwrap();
+    app.wait(std::time::Duration::from_millis(80)).unwrap();
+    app.press("role:button[OK]").unwrap();
+    app.wait_for_gone("text:First prompt?", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("text:true:init-typed").unwrap();
+
+    // A second distinct remote dialog arrives consecutively: it must open cleanly
+    // with its own default text and accept fresh input.
+    app.press("id:second-dialog").unwrap();
+    app.wait_for("text:Second prompt?").unwrap();
+    app.type_text("id:remote-prompt", "-next").unwrap();
+    app.press("role:button[OK]").unwrap();
+    app.wait_for_gone("text:Second prompt?", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("text:true:init-typed|true:two-next").unwrap();
+}
+
 /// A web page's tools from Rust: its console's errors, picking and the
 /// viewport menu change the view.
 #[component]
@@ -3807,4 +3968,47 @@ fn browser_pointer_reorders_splits_resizes_and_merges() {
     drag_to(&mut app, notes, before, 0.0);
     assert_eq!(app.screen().count("role:tablist").unwrap(), 1);
     assert!(left_of(&app, notes) < left_of(&app, web));
+}
+
+#[component]
+fn GalleryCardHeights() -> impl IntoElement {
+    let item = components::MediaItem {
+        width: Some(360.0),
+        height: Some(640.0),
+        alt: "Portrait".into(),
+        ..Default::default()
+    };
+    components::media_gallery()
+        .test_id("pair")
+        .w(px(350.0))
+        .layout(components::MediaGalleryLayout::Flow)
+        .items(vec![
+            components::MediaItem {
+                status: Some(components::MediaStatus::Pending),
+                ..item.clone()
+            },
+            components::MediaItem {
+                src: Some("data:image/png;base64,iVBORw0KGgo=".into()),
+                ..item
+            },
+        ])
+}
+
+#[test]
+fn gallery_cards_reserve_the_action_row_before_decode() {
+    let mut app = start_mac::<GalleryCardHeights>();
+    app.wait_for("role:group[Generating]").unwrap();
+    let screen = app.screen();
+    assert_eq!(screen.count("role:button[Copy image]").unwrap(), 1);
+    for part in ["frame", "card"] {
+        let size = |i| {
+            screen
+                .layout(&format!("id:pair:{part}:{i}"))
+                .unwrap()
+                .unwrap()
+                .bounds
+                .size
+        };
+        assert_eq!(size(0), size(1), "{part}");
+    }
 }

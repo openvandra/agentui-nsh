@@ -142,6 +142,7 @@ pub fn Input(props: InputProps, cx: Scope<InputEvent>) -> impl IntoElement {
             focused.set(false);
             cx.emit(InputEvent::Blur)
         })
+        .style_with(|s| s.placeholder_color(color::muted_foreground()))
         .style_with(move |s| {
             let s = s
                 .h_8()

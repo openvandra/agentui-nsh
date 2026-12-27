@@ -963,9 +963,17 @@ fn shimmer_renders_on_component_root_titles() {
 
     // Both TraceTitle and AttachmentTitle mount their ShaderEffect inside a
     // wrapper view so Core::retag does not drop node.shader.
-    let active_layers: Vec<Arc<ShaderLayer>> = {
-        let map = shaders.lock().unwrap();
-        map.values().flatten().cloned().collect()
+    // A layer stays paused until its title is known to be on screen.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let active_layers: Vec<Arc<ShaderLayer>> = loop {
+        app.settle();
+        let layers: Vec<_> = {
+            let map = shaders.lock().unwrap();
+            map.values().flatten().cloned().collect()
+        };
+        if layers.iter().all(|layer| !layer.paused) || std::time::Instant::now() > deadline {
+            break layers;
+        }
     };
     assert_eq!(
         active_layers.len(),

@@ -21,8 +21,9 @@ test("RowDetails keeps icons status and time on the first line and clamps rich d
   expect(app.layout("text:A long example worktree name that must stay on one line")!.width).toBeLessThan(200);
 });
 phoneTest("TwoLinesUnderAFinger grows detail rows beyond the touch minimum", async () => {
-  const app = await open("fixtures/sidebar-detail-stories.tsx", { platform: "ios", width: 1000, height: 800 });
+  const app = await open("fixtures/sidebar-detail-stories.tsx", { platform: "ios", width: 390, height: 844 });
   await app.press("role:button[Toggle Sidebar]");
+  await app.waitFor("role:link[Review details Running]");
   const single = app.layout("role:link[Older conversation]")!,
     two = app.layout("role:link[Review details Running]")!;
   expect(single.height).toBeGreaterThanOrEqual(44);

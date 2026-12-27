@@ -1,6 +1,6 @@
 //! MessageScrollerLoadEarlier: agentui's
-//! `src/components/message-scroller-load-earlier.tsx`, written by hand
-//!: agentui reads whether the reader is at the
+//! `src/components/message-scroller-load-earlier.tsx`, written by hand:
+//! agentui reads whether the reader is at the
 //! scroller's start from the scroller around it. Here it reads the Rust
 //! `MessageScroller` around it, or the one its `scroller` names (a TSX
 //! caller's `instance`); outside one, the app says it (`at_start`:

@@ -10,7 +10,7 @@ use super::{
     icon::IconTone,
 };
 
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     platform::idiom,
     style::PartTestId,
@@ -883,7 +883,7 @@ pub fn AttachmentGroup(props: AttachmentGroupProps) -> impl IntoElement {
     let width = signal(0.0f32);
     let next = stored(0usize);
     provide_context(InAttachmentGroup);
-    scroll()
+    page_scroll()
         .horizontal()
         .snap_offsets(move || {
             positions.with(|tiles| {

@@ -136,3 +136,105 @@ fn an_alert_dialog_stays_on_a_press_outside() {
     app.wait_for_gone("role:alertdialog[Delete file?]", Duration::from_secs(1))
         .unwrap();
 }
+
+#[component]
+fn PhoneFullDialog() -> impl IntoElement {
+    view().p_4().child(
+        ui::dialog()
+            .test_id("phone-full-dialog")
+            .size(ui::DialogSize::Full)
+            .trigger(nsh_base::button().test_id("open-full").child(text("Open")))
+            .child(ui::dialog_header().child(ui::dialog_title().text("Long sheet")))
+            .child(view().gap_3().children((0..40).map(|i| {
+                view()
+                    .h(px(48.0))
+                    .test_id(&format!("line-{i}"))
+                    .child(text(format!("Line {i}")))
+            }))),
+    )
+}
+
+#[test]
+fn phone_fullscreen_dialog_keeps_close_button_pinned_while_scrolling() {
+    let root =
+        nsh_testing::windowed_root::<PhoneFullDialog>().tokens(agentui::theme::snapshot_tokens());
+    let mut config = EngineConfig::new(root);
+    config.environment.idiom = Idiom::Phone;
+    config.environment.os = Os::Ios;
+    config.viewport = Size::new(px(390.0), px(760.0));
+    let mut app = Headless::start(config).expect("the engine starts");
+
+    app.wait_for("id:open-full").unwrap();
+    app.press("id:open-full").unwrap();
+    app.wait_for("role:dialog[Long sheet]").unwrap();
+    app.wait_for("role:button[Close]").unwrap();
+
+    let close_before = app
+        .screen()
+        .layout("role:button[Close]")
+        .unwrap()
+        .expect("close button laid out")
+        .bounds
+        .origin
+        .y
+        .0;
+    let line0_before = app
+        .screen()
+        .layout("id:line-0")
+        .unwrap()
+        .expect("line-0 laid out")
+        .bounds
+        .origin
+        .y
+        .0;
+
+    // Scroll content down far enough that top lines move off-screen.
+    app.scroll("id:line-5", px(800.0)).unwrap();
+    app.wait(Duration::from_millis(80)).unwrap();
+
+    let line0_after = app
+        .screen()
+        .layout("id:line-0")
+        .unwrap()
+        .map(|l| l.bounds.origin.y.0);
+    assert!(
+        line0_after.is_none_or(|y| y < line0_before - 100.0),
+        "content should have scrolled up (before={line0_before}, after={line0_after:?})"
+    );
+
+    let close_after = app
+        .screen()
+        .layout("role:button[Close]")
+        .unwrap()
+        .expect("close button stays mounted")
+        .bounds
+        .origin
+        .y
+        .0;
+    assert!(
+        (close_after - close_before).abs() < 1.0,
+        "close button must stay pinned at top on phone fullscreen scroll (before={close_before}, after={close_after})"
+    );
+
+    // Show the software keyboard while scrolled: close button must stay pinned and closable.
+    app.set_environment("keyboard", |env| env.keyboard_height = px(336.0))
+        .unwrap();
+    app.wait(Duration::from_millis(120)).unwrap();
+    let close_with_kb = app
+        .screen()
+        .layout("role:button[Close]")
+        .unwrap()
+        .expect("close button stays mounted with keyboard")
+        .bounds
+        .origin
+        .y
+        .0;
+    assert!(
+        (close_with_kb - close_before).abs() < 1.0,
+        "close button must stay pinned with software keyboard (before={close_before}, with_kb={close_with_kb})"
+    );
+
+    app.press("role:button[Close]").unwrap();
+    app.wait_for_gone("role:dialog[Long sheet]", Duration::from_secs(1))
+        .unwrap();
+}

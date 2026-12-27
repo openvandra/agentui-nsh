@@ -1,7 +1,6 @@
 //! agentui's `shimmer` utility (shadcn's `@utility shimmer`: a running
 //! trace's title, an uploading attachment's name, a running message
-//! divider), for the components generated from agentui's React source
-//!.
+//! divider), for the components generated from agentui's React source.
 //!
 //! agentui draws its text with a gradient clipped to the glyphs: the text's
 //! own color, and a band of `--shimmer-color` (the text's color, its OKLCH
@@ -198,7 +197,12 @@ pub fn shimmer(
     // root element to ShaderEffect, silently dropping the shader and logging
     // "shader props are a `<Shader>`'s". Wrapping in a view ensures
     // shader_effect() is never a component's root.
+    // In a row this wrapper, not the label inside it, is the flex item.
+    // Shrink across a row, but keep the intrinsic height in a column
+    // (including a vertical scroller with content taller than its viewport).
     view()
+        .flex_shrink(1.0)
+        .min_h(auto())
         .element_ref(&label)
         .on_layout(move |_: &Bounds<Points>| layout.update(|n| *n += 1))
         .min_w_0()

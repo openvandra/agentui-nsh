@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "agentui-nsh",
-      "version": "0.1.41",
+      "version": "0.1.42",
       "path": "../..",
       "module": "agentui/native"
     }

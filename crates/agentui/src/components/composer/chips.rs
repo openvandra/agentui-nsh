@@ -8,7 +8,7 @@ use nsh_base::rich_editor::model::{AttrSpec, Node, NodeSpec, TextRender};
 use nsh_core::element::ImageSrc;
 
 use super::*;
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 
 /// An address in the message (agentui's `ComposerLink`).
 #[derive(Debug, Clone, PartialEq, Default, JsObject)]
@@ -888,7 +888,7 @@ pub(super) fn card(composer: ComposerCx, cards: ChipCards) -> impl IntoElement {
                             ))
                             .child(text(q.source.clone().unwrap_or_default())),
                     )
-                    .child(scroll().max_h_40().px_3().pb_2().child(
+                    .child(popup_scroll().max_h_40().px_3().pb_2().child(
                         text(q.text.clone()).text_size(px(crate::theme::number::text_2sm())),
                     ))
                     .into_element()

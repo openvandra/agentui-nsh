@@ -37,7 +37,7 @@
 use nsh_core::prelude::*;
 
 use super::agent_app::{RailMode, RailSource, place_rail, use_agent_app_layout};
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::shell::rail_fit::{Fit, RailFit};
 use crate::ui::{
     button::{ButtonSize, ButtonVariant},
@@ -229,7 +229,7 @@ fn column(header: Prop<Option<Slot>>, body: impl Fn() -> AnyElement + 'static) -
             // it, the footer at its foot. nsh's scroll sizes its content by
             // the content, so the content is at least as tall as the column.
             let tall = signal(0.0_f32);
-            scroll()
+            page_scroll()
                 .test_id("agent-app-rail")
                 .relative()
                 .z_index(20)
@@ -714,7 +714,7 @@ pub fn AgentAppRailMenu(_props: AgentAppRailMenuProps) -> impl IntoElement {
         return view().hidden().into_element();
     };
     when(
-        move || layout.phone.get() || layout.rail_in_sidebar.get(),
+        move || (layout.phone.get() || layout.rail_in_sidebar.get()) && !layout.shell_bar.get(),
         move || place_rail(source.clone(), RailMode { menu: true }, "rail-menu"),
     )
     .into_element()

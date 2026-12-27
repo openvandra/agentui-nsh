@@ -1,6 +1,6 @@
 //! What agentui's `FilesViewer` (`src/components/files-viewer.tsx`) knows
-//! of the app's files apart from drawing them, written by hand (tools/tsx2rs
-//!, "FilesViewer"): its views, sorts and labels;
+//! of the app's files apart from drawing them, written by hand: its views,
+//! sorts and labels;
 //! a level's files sorted (folders first, names as `Intl.Collator` with
 //! `numeric` orders them) once per order; who matches a filter; the rows
 //! the list shows (open folders' files under them, in groups); each file

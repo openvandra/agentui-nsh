@@ -14,7 +14,8 @@ use super::{
 };
 
 use crate::{
-    platform::{idiom, is_desktop},
+    platform::is_desktop,
+    platform::shell::idiom,
     scroll::scroll,
     style::PartTestId,
     text_input::TextInputMethods,

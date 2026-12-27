@@ -228,6 +228,9 @@ pub fn ToolCallData(props: ToolCallDataProps, cx: Scope<ToolCallDataEvent>) -> i
     let raw = computed(move || props.raw.get().unwrap_or_else(|| own_raw.get()));
     let parsed = computed(move || {
         props.value.with(|v| {
+            if v.len() > 8192 {
+                return None;
+            }
             if props.structured.get() {
                 parse(v)
             } else {
@@ -237,7 +240,9 @@ pub fn ToolCallData(props: ToolCallDataProps, cx: Scope<ToolCallDataEvent>) -> i
     });
     let fields = computed(move || {
         parsed.with(|p| match p {
-            Some(Json::Obj(fields)) if !fields.is_empty() => Some(fields.clone()),
+            Some(Json::Obj(fields)) if !fields.is_empty() && fields.len() <= 32 => {
+                Some(fields.clone())
+            }
             _ => None,
         })
     });
@@ -373,19 +378,39 @@ pub fn ToolCallData(props: ToolCallDataProps, cx: Scope<ToolCallDataEvent>) -> i
         },
     )
     .otherwise(move || {
+        let pretty = signal(None::<SharedString>);
+        effect(move || {
+            let source = props.value.get();
+            pretty.set(None);
+            if source.len() > 8192 {
+                crate::window::worker(
+                    move |cancel| {
+                        if !source.trim_start().starts_with(['[', '{']) {
+                            return None;
+                        }
+                        super::code_viewer::format_checked(&source, Some(cancel))
+                            .map(SharedString::from)
+                    },
+                    move |text| pretty.set(text),
+                );
+            }
+        });
         let code = computed(move || match parsed.get() {
             Some(json) => SharedString::from(json.pretty()),
+            None if pretty.with(Option::is_some) => pretty.get().unwrap_or_default(),
             // In `language` ("ansi": a terminal's colors, its escapes not shown).
             None => props.value.get(),
         });
         code_block_content()
             .wrap(move || shown.get() == Shown::Raw || props.language.with(|l| l == "text"))
             .language(move || {
-                Some(if parsed.with(Option::is_some) {
-                    SharedString::from("json")
-                } else {
-                    props.language.get()
-                })
+                Some(
+                    if parsed.with(Option::is_some) || pretty.with(Option::is_some) {
+                        SharedString::from("json")
+                    } else {
+                        props.language.get()
+                    },
+                )
             })
             .text(move || Some(code.get()))
     });

@@ -1,7 +1,6 @@
 //! Questionnaire and its parts: agentui's `src/components/ui/questionnaire.tsx`
-//! (over `@shadcn/react/questionnaire`), written by hand (tools/tsx2rs
-//!, "Command and questionnaire: the mapping" and
-//! "Questionnaire"). nsh-base has no stepper: the Root is the state (the
+//! (over `@shadcn/react/questionnaire`), written by hand. nsh-base has no
+//! stepper: the Root is the state (the
 //! current question, the answers by question, the questions skipped, the
 //! error) in a context its parts read. The questions are given in order
 //! (`items`: name, required, multiple; agentui's primitive finds them in the

@@ -9,7 +9,7 @@ use nsh_core::{LineHeight, RevealOptions, ScrollAlignment, prelude::*};
 
 use super::code_block::{CodeBlockSize, compute_gutter_layout};
 use crate::conversation::highlight;
-use crate::scroll::{scroll, virtual_list};
+use crate::scroll::{page_list, page_scroll};
 use crate::theme::{color, number};
 
 /// Lines per virtualized chunk.
@@ -74,19 +74,36 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
     let terms = props.search_terms;
     let tid = untracked(|| props.test_id.get().map(|s| s.to_string()));
 
-    let chunks = computed(move || {
+    let chunks = signal(Vec::<Chunk>::new());
+    let submit = crate::window::streaming_worker(
+        |raw: SharedString, cancel: Option<&crate::window::Cancel>| {
+            let trimmed = raw.strip_suffix('\n').unwrap_or(&raw);
+            let mut parts = Vec::new();
+            let mut lines = trimmed.split('\n');
+            loop {
+                if cancel.is_some_and(crate::window::Cancel::stopped) {
+                    break;
+                }
+                let slice: Vec<&str> = lines.by_ref().take(CHUNK_LINES).collect();
+                if slice.is_empty() {
+                    break;
+                }
+                parts.push(Chunk {
+                    start: parts.len() * CHUNK_LINES,
+                    count: slice.len(),
+                    text: SharedString::from(slice.join("\n")),
+                });
+            }
+            parts
+        },
+        move |parts| chunks.set(parts),
+    );
+    effect(move || {
         let raw = props.value.get();
-        let trimmed = raw.strip_suffix('\n').unwrap_or(&raw);
-        let lines: Vec<&str> = trimmed.split('\n').collect();
-        lines
-            .chunks(CHUNK_LINES)
-            .enumerate()
-            .map(|(idx, slice)| Chunk {
-                start: idx * CHUNK_LINES,
-                count: slice.len(),
-                text: SharedString::from(slice.join("\n")),
-            })
-            .collect::<Vec<_>>()
+        let small = raw.len() <= 16384 && (!props.wrap.get() || !crate::window::large(&raw));
+        // Never release the parent scroll pin with an empty chunk index.
+        let revealing = untracked(|| props.reveal_line.get().is_some());
+        submit(raw, small || revealing);
     });
 
     let line_count = computed(move || chunks.with(|cs| cs.last().map_or(1, |c| c.start + c.count)));
@@ -110,12 +127,15 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
             let _ = props
                 .search_terms
                 .with(|t| t.len() + t.first().map_or(0, |s| s.len()));
-            let _ = chunks.with(Vec::len);
+            let count = chunks.with(Vec::len);
             let token = rev.get().wrapping_add(1);
             rev.set(token);
             if let Some(line) = props.reveal_line.get() {
                 let inset = props.reveal_inset.get().unwrap_or(0.0) as f32;
                 let idx = line / CHUNK_LINES;
+                if idx >= count {
+                    return;
+                }
                 let offset = inset - (line % CHUNK_LINES) as f32 * LINE;
                 let jump = move || {
                     list_ref.scroll_to_index(idx as u32, Percentage(0.0), px(offset), false);
@@ -166,7 +186,7 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
     };
     let row_tid = tid.clone();
 
-    virtual_list(
+    page_list(
         move || chunks.with(Vec::len),
         move |at: Position| {
             let entry = computed(move || chunks.with(|cs| cs.get(at.index()).cloned()));
@@ -177,9 +197,19 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
             let len = move || entry.with(|e| e.as_ref().map_or(0, |x| x.count));
             let text_val =
                 move || entry.with(|e| e.as_ref().map(|x| x.text.clone()).unwrap_or_default());
-            let chunk_hl = highlight::use_highlighted_code(text_val, move || {
-                props.language.get().unwrap_or_default()
-            });
+            let chunk_hl = highlight::use_highlighted_code(
+                move || {
+                    if props
+                        .language
+                        .with(|l| l.as_ref().is_some_and(|s| !s.is_empty()))
+                    {
+                        text_val()
+                    } else {
+                        SharedString::default()
+                    }
+                },
+                move || props.language.get().unwrap_or_default(),
+            );
             let chunk_lines = move || {
                 if props
                     .language
@@ -386,7 +416,7 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
                                     }
                                 })
                                 .otherwise(move || {
-                                    scroll().horizontal().flex_1().min_w_0().child(
+                                    page_scroll().horizontal().flex_1().min_w_0().child(
                                         text("")
                                             .when_some(code_id.clone(), |e, id| e.test_id(&id))
                                             .whitespace_nowrap()

@@ -40,7 +40,8 @@ use nsh_core::{
 };
 
 use crate::platform::{idiom, is_desktop};
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
+use crate::style::{clear_sides, safe_sides};
 use nsh_core::keymap::{OverFocused, When};
 
 /// What a popup's parts share (the Root provides it). Each kind makes only
@@ -658,7 +659,8 @@ pub struct PhoneSheet {
 /// agentui's phone sheet's look (`phoneSheetPopup` over the popup's own
 /// surface): across the screen, its top corners rounded, a hairline on top,
 /// clear of the home indicator; the content scrolls under the handle.
-const SHEET_CLASS: &str = "w-full rounded-t-xl border-t border-border bg-popover px-3 pb-3 text-sm text-popover-foreground";
+const SHEET_CLASS: &str =
+    "w-full rounded-t-xl border-t border-border bg-popover px-3 text-sm text-popover-foreground";
 /// agentui's `phoneSheetBackdrop`: the scrim behind a sheet.
 const SCRIM_CLASS: &str = "bg-black/10";
 /// The handle at a sheet's top (PhoneSheetHeader's).
@@ -782,7 +784,7 @@ fn phone_sheet(popup: Popup, title: Prop<Option<Slot>>, children: Prop<Children>
         popup,
         |shown| shown.title(),
         title,
-        scroll().gap_3().child(children),
+        popup_scroll().gap_3().child(children),
     )
 }
 
@@ -800,7 +802,17 @@ pub(crate) fn phone_sheet_content(
         .grabber(true)
         .grabber_class(Some(SharedString::from(GRABBER_CLASS)))
         .grabber_accessibility_label(Some(SharedString::from("Resize sheet")))
-        .popup_class(Some(SharedString::from(SHEET_CLASS)))
+        .popup_class(move || {
+            // nsh-base's Sheet lifts above the keyboard by `keyboard - safe.bottom`,
+            // expecting the panel to pad its bottom by `safe.bottom` with or without
+            // the keyboard. Adding 12pt keeps the sheet's content clear of both
+            // the home indicator and the keyboard's top edge.
+            let bottom = safe_area().bottom.0.round() + 12.0;
+            Some(SharedString::from(format!(
+                "{SHEET_CLASS} pb-[{bottom}px]{}",
+                clear_sides(true, true, 12.0)
+            )))
+        })
         .backdrop_class(Some(SharedString::from(SCRIM_CLASS)))
         .accessibility_label(move || label(popup))
         .on_open_change(move |e: &nsh_base::SheetEvent| {
@@ -1321,8 +1333,19 @@ pub fn held_menu(menu: HeldMenu, look: MenuLook) -> AnyElement {
 fn phone_menu_class(class: Option<SharedString>) -> SharedString {
     let base = class.unwrap_or_default();
     SharedString::from(format!(
-        "{base} w-full min-w-0 rounded-t-xl rounded-b-none border-t border-border shadow-none"
+        "{base} w-full min-w-0 rounded-t-xl rounded-b-none border-t border-border shadow-none{}",
+        clear_sides(true, true, 4.0)
     ))
+}
+
+/// The classes of a Select's or a Combobox's popup, which nsh-base shows
+/// across the bottom of a phone's screen: its rows clear of what the system
+/// keeps at the sides.
+pub fn list_popup_class(class: &str) -> Option<SharedString> {
+    Some(SharedString::from(format!(
+        "{class}{}",
+        clear_sides(true, true, 0.0)
+    )))
 }
 
 // Both base menu types already pan the bottom sheet from its contents.
@@ -1365,7 +1388,7 @@ fn menu_heading(phone: bool, title: Prop<Option<SharedString>>) -> AnyElement {
 }
 
 /// A context menu held by what it is about (the TSX library's ContextMenu,
-/// agentui's ContextMenu parts:): nsh-base's ContextMenu
+/// agentui's ContextMenu parts): nsh-base's ContextMenu
 /// around the app's element (`trigger`, agentui's ContextMenuTrigger's
 /// children), which a secondary click opens where the pointer is and a held
 /// finger opens on a touch screen (a sheet on a phone, with agentui's
@@ -1990,28 +2013,35 @@ pub fn modal(
                 .on_cancel(move || popup.set_open(false))
                 .w_full()
                 .h_full()
-                .style_with(move |s| match place.get() {
-                    // Centred in what an on-screen keyboard leaves (where a
-                    // part says how tall it is, [`KeyboardInset`]).
-                    ModalPlace::Center { x, y } => s
-                        .items_center()
-                        .justify_center()
-                        .px(px(x))
-                        .pt(px(y))
-                        .pb(px(y + keyboard.map_or(0.0, |k| k.0.get()))),
-                    ModalPlace::Fill(inset) => s.items_center().justify_center().p(px(inset)),
-                    // On the on-screen keyboard, 1rem below the status band
-                    // at most (agentui's `bottom-(--dialog-keyboard)`).
-                    ModalPlace::Bottom => {
-                        let keyboard = keyboard_height().0;
-                        let s = s.justify_end();
-                        if keyboard > 0.0 {
-                            s.pt(px(safe_area().top.0 + 16.0)).pb(px(keyboard))
-                        } else {
-                            s
+                // Between what the system keeps at the sides, but for the
+                // places that take the whole window and clear it inside.
+                .style_with(move |s| {
+                    let (left, right) = safe_sides();
+                    match place.get() {
+                        // Centred in what an on-screen keyboard leaves (where
+                        // a part says how tall it is, [`KeyboardInset`]).
+                        ModalPlace::Center { x, y } => s
+                            .items_center()
+                            .justify_center()
+                            .pl(px(left + x))
+                            .pr(px(right + x))
+                            .pt(px(y))
+                            .pb(px(y + keyboard.map_or(0.0, |k| k.0.get()))),
+                        ModalPlace::Fill(inset) => s.items_center().justify_center().p(px(inset)),
+                        // On the on-screen keyboard, 1rem below the status
+                        // band at most (agentui's `bottom-(--dialog-keyboard)`).
+                        ModalPlace::Bottom => {
+                            let keyboard = keyboard_height().0;
+                            let s = s.justify_end().pl(px(left)).pr(px(right));
+                            if keyboard > 0.0 {
+                                s.pt(px(safe_area().top.0 + 16.0)).pb(px(keyboard))
+                            } else {
+                                s
+                            }
                         }
+                        ModalPlace::Screen => s.pl(px(left)).pr(px(right)),
+                        ModalPlace::Cover => s,
                     }
-                    ModalPlace::Screen | ModalPlace::Cover => s,
                 })
                 .child({
                     let backdrop_class = if look.backdrop == "bg-overlay"
@@ -2026,8 +2056,19 @@ pub fn modal(
                         .inset_0()
                         .focusable(false)
                         .app_class(Some(SharedString::from(backdrop_class)))
+                        // Beside a popup that is the whole screen, its colour
+                        // out to the edge.
+                        .style_with(move |s| {
+                            if matches!(place.get(), ModalPlace::Screen)
+                                && safe_sides() != (0.0, 0.0)
+                            {
+                                s.bg(crate::theme::color::popover())
+                            } else {
+                                s
+                            }
+                        })
                         .on_press(move || {
-                            if !look.alert {
+                            if !look.alert && !matches!(place.get_untracked(), ModalPlace::Screen) {
                                 popup.close_outside();
                             }
                         });
@@ -2242,13 +2283,15 @@ pub fn sheet_modal(
             };
             // A grid of one cell anchored to its side: the content fills the panel both ways.
             let panel_classes = move || {
-                let anchor = match side() {
-                    Placement::Left => "top-0 bottom-0 left-0",
-                    Placement::Right => "top-0 bottom-0 right-0",
-                    Placement::Top => "top-0 left-0 right-0",
-                    Placement::Bottom => "bottom-0 left-0 right-0",
+                // Between what the system keeps at the sides; one whose class
+                // puts it at the edge clears it inside.
+                let (left, right) = safe_sides();
+                let mut out = match side() {
+                    Placement::Left => format!("top-0 bottom-0 left-[{left}px]"),
+                    Placement::Right => format!("top-0 bottom-0 right-[{right}px]"),
+                    Placement::Top => format!("top-0 left-[{left}px] right-[{right}px]"),
+                    Placement::Bottom => format!("bottom-0 left-[{left}px] right-[{right}px]"),
                 };
-                let mut out = String::from(anchor);
                 if let Some(base) = panel()
                     && !base.is_empty()
                 {
@@ -2445,8 +2488,9 @@ pub fn drawer_modal(
                 };
                 let extra = class.get().unwrap_or_default();
                 let transition = drawer_transform(s, nested.get(), reduce_motion());
+                let sides = clear_sides(s != Placement::Right, s != Placement::Left, 0.0);
                 Some(SharedString::from(format!(
-                    "{} {size} {transition} {extra}",
+                    "{} {size} {transition} {extra}{sides}",
                     (look.panel)(s)
                 )))
             };

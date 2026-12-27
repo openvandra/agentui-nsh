@@ -1,5 +1,4 @@
-//! browser-web: agentui's `src/components/browser-web.tsx`, written by hand
-//!:
+//! browser-web: agentui's `src/components/browser-web.tsx`, written by hand:
 //! a web page's content and view, its console messages and requests,
 //! `BrowserAddressStatus`, `BrowserWebTools`, and `BrowserWebPage` (the stage
 //! and devices, picking and its request card, the console drawer with
@@ -30,7 +29,7 @@ use super::{
     },
     viewer::{ViewerFilterSize, viewer_filter, viewer_tool},
 };
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     func::Func,
     node::Nodes,
@@ -1703,7 +1702,7 @@ pub fn BrowserWebPage(
         };
 
         let console_list_view = move || {
-            scroll()
+            page_scroll()
                 .flex_1()
                 .min_h_0()
                 .role(AccessibilityRole::TabPanel)
@@ -1865,7 +1864,7 @@ pub fn BrowserWebPage(
         };
 
         let network_list_view = move || {
-            scroll()
+            page_scroll()
                 .flex_1()
                 .min_h_0()
                 .role(AccessibilityRole::TabPanel)

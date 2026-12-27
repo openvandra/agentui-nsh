@@ -12,6 +12,9 @@ test("long diff folds to its line cap and expands to its final row", async () =>
   expect(folded.height).toBeLessThan(400);
   expect(app.shows("id:long >> text:const row100 = 100;")).toBe(false);
   await app.press("id:long >> role:button[Show all 100 lines]");
+  await app.waitFor("id:long >> id:diff-rows");
+  await app.scroll("id:long >> id:diff-rows", 3000);
+  await app.waitFor("id:long >> text:const row100 = 100;");
   expect(app.shows("id:long >> text:const row100 = 100;")).toBe(true);
   expect(app.layout("id:long")!.height).toBeGreaterThan(folded.height);
 });

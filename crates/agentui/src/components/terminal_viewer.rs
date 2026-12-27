@@ -10,7 +10,7 @@
 use nsh_core::{LineHeight, prelude::*};
 
 use super::viewer::ViewerLabels;
-use crate::scroll::{scroll, virtual_list};
+use crate::scroll::{page_list, page_scroll};
 use crate::ui::icon::{IconName, glyph_stroked};
 
 use crate::theme::{color, number};
@@ -646,14 +646,74 @@ pub struct TerminalOutputProps {
 /// Home and End scroll it (a browser's keys for a focused scroller).
 #[component]
 pub fn TerminalOutput(props: TerminalOutputProps) -> impl IntoElement {
-    let lines = crate::viewers::ansi::use_ansi_lines(move || props.output.get());
+    // Index bytes away from the engine. ANSI and platform width measurement
+    // belong to list cells, so offscreen rows need neither.
+    let lines = signal((
+        SharedString::default(),
+        Vec::<std::ops::Range<usize>>::new(),
+    ));
+    let widest = signal(0.0f32);
+    let font =
+        computed(move || format!("{}px {}", number::text_xs(), crate::ui::text::mono_family()));
+    let submit = crate::window::streaming_worker(
+        |raw: SharedString, cancel: Option<&crate::window::Cancel>| {
+            let mut ranges = Vec::new();
+            let mut longest = 0..0;
+            let mut at = 0;
+            for line in raw.strip_suffix('\n').unwrap_or(&raw).split('\n') {
+                if cancel.is_some_and(crate::window::Cancel::stopped) {
+                    break;
+                }
+                let end = at + line.len();
+                let plain = line.len() > 4096 && !line.contains('\x1b');
+                while plain && end - at > 4096 {
+                    if cancel.is_some_and(crate::window::Cancel::stopped) {
+                        break;
+                    }
+                    let to = raw.floor_char_boundary(at + 4096);
+                    ranges.push(at..to);
+                    at = to;
+                }
+                ranges.push(at..end);
+                at = end + 1;
+            }
+            for r in &ranges {
+                if r.len() > longest.len() {
+                    longest = r.clone();
+                }
+            }
+            (raw, ranges, longest)
+        },
+        move |(raw, ranges, longest): (
+            SharedString,
+            Vec<std::ops::Range<usize>>,
+            std::ops::Range<usize>,
+        )| {
+            let preview = &raw[longest];
+            let line = crate::viewers::ansi::AnsiLine::parse(
+                &preview[..preview.floor_char_boundary(4096)],
+            );
+            widest.set(
+                nsh_core::element::measure_text(&font.get_untracked(), line.text())
+                    .0
+                    .ceil(),
+            );
+            lines.set((raw, ranges));
+        },
+    );
+    effect(move || {
+        let raw = props.output.get();
+        let _ = font.get();
+        let small = raw.len() <= 8192;
+        submit(raw, small);
+    });
     let follow = crate::viewers::follow::FollowEnd::new();
     let scroll_to_end = move || follow.scroll_to_end();
     let sideways = element_ref();
     // The output's room (its laid-out box) and where each way is scrolled.
     let room = signal((0.0f32, 0.0f32));
     let offsets = stored((0.0f32, 0.0f32));
-    let widest = widest_line(lines);
+
     // agentui's px-3 on both sides, and the running cursor after the text.
     let content_width = move || {
         let (w, _) = room.get();
@@ -732,7 +792,7 @@ pub fn TerminalOutput(props: TerminalOutputProps) -> impl IntoElement {
                 .child(when(
                     move || room.get().1 > 0.0,
                     move || {
-                        scroll()
+                        page_scroll()
                             .horizontal()
                             .test_id("terminal-output-scroll")
                             .element_ref(&sideways)
@@ -748,23 +808,52 @@ pub fn TerminalOutput(props: TerminalOutputProps) -> impl IntoElement {
                                         s.w(px(content_width())).h(px(room.get().1))
                                     })
                                     .child(
-                                        virtual_list(
-                                            move || lines.with(|l| l.len()),
+                                        page_list(
+                                            move || lines.with(|(_, l)| l.len()),
                                             move |at| {
+                                                let line = computed(move || {
+                                                    lines.with(|(raw, ranges)| {
+                                                        ranges
+                                                            .get(at.index())
+                                                            .map(|range| {
+                                                                SharedString::from(
+                                                                    raw[range.clone()].to_string(),
+                                                                )
+                                                            })
+                                                            .unwrap_or_default()
+                                                    })
+                                                });
+                                                effect(move || {
+                                                    let width = line.with(|l| {
+                                                        nsh_core::element::measure_text(
+                                                            &font.get(),
+                                                            crate::viewers::ansi::AnsiLine::parse(
+                                                                l,
+                                                            )
+                                                            .text(),
+                                                        )
+                                                        .0
+                                                        .ceil()
+                                                    });
+                                                    if width > widest.get_untracked() {
+                                                        widest.set(width);
+                                                    }
+                                                });
                                                 view()
                                                     .flex_row()
                                                     .child(dynamic(move || {
-                                                        lines
-                                                            .with(|l| l[at.index()].clone())
-                                                            .place()
+                                                        crate::viewers::ansi::AnsiLine::parse(
+                                                            &line.get(),
+                                                        )
+                                                        .place()
                                                     }))
                                                     .child(when(
                                                         move || {
                                                             props.running.get()
                                                                 && (at.index() as f64)
-                                                                    == (lines
-                                                                        .with(|w| w.len() as f64))
-                                                                        - 1.0
+                                                                    == (lines.with(|(_, w)| {
+                                                                        w.len() as f64
+                                                                    })) - 1.0
                                                         },
                                                         move || {
                                                             view()
@@ -817,49 +906,3 @@ pub fn TerminalOutput(props: TerminalOutputProps) -> impl IntoElement {
 const LINE: f32 = 20.0;
 /// What an arrow scrolls (a browser's step for a focused scroller).
 const STEP: f32 = 40.0;
-
-/// The widest line's width in the output's font, by the platform's text
-/// engine ([`nsh_core::element::measure_text`]): as the line is drawn, its
-/// combining marks, joined emoji, wide characters and tabs as they show.
-/// Each line is measured once: complete lines keep their values as the
-/// output grows ([`crate::viewers::ansi::use_ansi_lines`]), and a new font
-/// measures them all again.
-fn widest_line(lines: Memo<Vec<crate::viewers::ansi::AnsiLine>>) -> Memo<f32> {
-    // The font last measured in, and each line as last measured, with its
-    // width.
-    type Measured = (String, Vec<(crate::viewers::ansi::AnsiLine, f32)>);
-    let measured: std::rc::Rc<std::cell::RefCell<Measured>> = std::rc::Rc::default();
-    let font =
-        computed(move || format!("{}px {}", number::text_xs(), crate::ui::text::mono_family()));
-    computed(move || {
-        font.with(|font| {
-            lines.with(|lines| {
-                let mut m = measured.borrow_mut();
-                let (kept_font, kept) = &mut *m;
-                if kept_font != font {
-                    font.clone_into(kept_font);
-                    kept.clear();
-                }
-                kept.truncate(lines.len());
-                let mut widest = 0.0f32;
-                for (i, line) in lines.iter().enumerate() {
-                    let w = match kept.get(i) {
-                        Some((same, w)) if same == line => *w,
-                        _ => {
-                            let w = nsh_core::element::measure_text(font, line.text()).0;
-                            if i < kept.len() {
-                                kept[i] = (line.clone(), w);
-                            } else {
-                                kept.push((line.clone(), w));
-                            }
-                            w
-                        }
-                    };
-                    widest = widest.max(w);
-                }
-                // A text's box is laid out in whole points.
-                widest.ceil()
-            })
-        })
-    })
-}

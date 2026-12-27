@@ -13,6 +13,7 @@ test("LongFence previews twelve lines and expands a bounded portion while copyin
     const value = app.texts().find((text) => text.startsWith("export const value1 ="))!;
     return app.layout(`text:${value}`)!.x;
   };
+  await app.waitFor("role:button[Show all 5000 lines]");
   expect(sourceLines().length).toBe(12);
   const before = codeX();
   await app.press("role:button[Copy]");
@@ -20,6 +21,7 @@ test("LongFence previews twelve lines and expands a bounded portion while copyin
   expect(app.clipboard()!.endsWith("export const value5000 = 5000 // generated")).toBe(true);
   await app.press("role:button[Show all 5000 lines]");
   await app.waitFor("role:button[Show less 5000 lines]");
+  await app.waitUntil(() => sourceLines().length >= 64);
   expect(sourceLines().length).toBeGreaterThanOrEqual(64);
   expect(codeX()).toBe(before);
   expect(sourceLines().length).toBeLessThan(5000);

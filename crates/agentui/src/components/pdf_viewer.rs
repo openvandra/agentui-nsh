@@ -1,5 +1,5 @@
-//! PdfViewer: agentui's `src/components/pdf-viewer.tsx`, written by hand
-//!: a PDF to read in a
+//! PdfViewer: agentui's `src/components/pdf-viewer.tsx`, written by hand:
+//! a PDF to read in a
 //! ViewerFrame. With the app's `pages` (rendered as it likes): the pages'
 //! rail, the pages one under another, going from page to page, zoom, and a
 //! find bar. With only a `src`: the platform's own PDF viewer in a web
@@ -14,7 +14,7 @@
 
 use nsh_core::{LineHeight, element::WebNavigation, keymap::When, prelude::*};
 
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     components::viewer::{
         ViewerLabels, ViewerPathSegment, viewer_find, viewer_frame, viewer_status_value,
@@ -248,6 +248,7 @@ pub struct PdfFindContext {
 /// Where `query` is in the pages' texts (using `extracted` fallback text read
 /// from app page views via `ElementRef::text_content()` when `page.text` is
 /// omitted): `(page, start, end)`, in order.
+#[cfg(test)]
 pub(crate) fn page_matches_with(
     pages: &[PdfPage],
     extracted: &[SharedString],
@@ -411,14 +412,47 @@ pub fn PdfViewer(props: PdfViewerProps, cx: Scope<PdfViewerEvent>) -> impl IntoE
     let query = signal(SharedString::default());
     let hit = signal(0i64);
     let extracted_texts = signal(Vec::<SharedString>::new());
-    let matches = computed(move || {
+    let matches = signal(Vec::<(usize, usize, usize)>::new());
+    effect(move || {
         let q = query.get();
-        if !finding.get() {
-            return Vec::new();
+        matches.set(Vec::new());
+        if !finding.get() || q.trim().is_empty() {
+            return;
         }
-        p.pages.with(|ps| {
-            extracted_texts.with(|ext| page_matches_with(ps.as_deref().unwrap_or(&[]), ext, &q))
-        })
+        let sources = p.pages.with(|ps| {
+            extracted_texts.with(|ext| {
+                ps.iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, pg)| {
+                        pg.text
+                            .clone()
+                            .or_else(|| match &pg.content {
+                                Some(Content::Text(value)) => Some(value.clone()),
+                                _ => ext.get(i).cloned(),
+                            })
+                            .unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
+        crate::window::worker(
+            move |cancel| {
+                let mut found = Vec::new();
+                for (i, text) in sources.iter().enumerate() {
+                    if cancel.stopped() {
+                        break;
+                    }
+                    found.extend(
+                        crate::components::conversation_find::text_matches(text, q.trim())
+                            .into_iter()
+                            .map(|(a, b)| (i, a, b)),
+                    );
+                }
+                found
+            },
+            move |next| matches.set(next),
+        );
     });
     let current = computed(move || {
         let n = matches.with(Vec::len) as i64;
@@ -720,13 +754,11 @@ pub fn PdfViewer(props: PdfViewerProps, cx: Scope<PdfViewerEvent>) -> impl IntoE
             .border_r(px(1.0))
             .style_with(|s| s.border_color(color::border()))
             .child(
-                scroll()
-                    .flex_1()
-                    .child(view().items_center().gap_3().py_3().child(each(
-                        move || (0..pages_len.get().unwrap_or(0)).collect::<Vec<_>>(),
-                        |i| *i,
-                        move |i: ReadSignal<usize>, _| {
-                            let index = i.get_untracked();
+                crate::scroll::page_list(
+                    move || pages_len.get().unwrap_or(0),
+                    move |i| {
+                        dynamic(move || {
+                            let index = i.index();
                             let current = move || page() as usize == index + 1;
                             let thumb = untracked(|| {
                                 p.pages.with(|ps| {
@@ -783,11 +815,40 @@ pub fn PdfViewer(props: PdfViewerProps, cx: Scope<PdfViewerEvent>) -> impl IntoE
                                         .child(part(index, "thumbnail", &thumbnail)),
                                 )
                                 .child(text(format!("{}", index + 1)).accessible(false))
-                        },
-                    ))),
+                        })
+                    },
+                )
+                .flex_1()
+                .test_id("pdf-thumbnails")
+                .estimated_item_size(px(100.0))
+                .content_padding_y(px(12.0)),
             )
     };
 
+    // The padding occupies the exact space of unmounted pages, preserving
+    // scroll and search coordinates at every zoom level.
+    let visible = computed(move || {
+        let n = pages_len.get().unwrap_or(0);
+        let center = (page() as usize).min(n);
+        center.saturating_sub(5)..(center + 4).min(n)
+    });
+    let padding = computed(move || {
+        let range = visible.get();
+        tops.with(|t| {
+            let top = t.get(range.start).copied().unwrap_or(GAP + 4.0);
+            let bottom = if let Some(&next) = t.get(range.end) {
+                let h = p.pages.with(|ps| {
+                    ps.as_ref()
+                        .and_then(|ps| ps.last())
+                        .map_or(0.0, |x| x.height)
+                });
+                t.last().copied().unwrap_or_default() + h as f32 * scale.get() as f32 + GAP - next
+            } else {
+                0.0
+            };
+            (top, bottom + GAP + 4.0)
+        })
+    });
     let pages_view = move || {
         view()
             .flex_row()
@@ -813,7 +874,7 @@ pub fn PdfViewer(props: PdfViewerProps, cx: Scope<PdfViewerEvent>) -> impl IntoE
                     .overflow_hidden()
                     .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
                     .child(
-                        scroll()
+                        page_scroll()
                             .test_id("pdf-pages")
                             .element_ref(&scroller)
                             // agentui's `role="document"`: nsh's nearest is a region.
@@ -834,7 +895,9 @@ pub fn PdfViewer(props: PdfViewerProps, cx: Scope<PdfViewerEvent>) -> impl IntoE
                                 }
                                 // The page across the top third.
                                 let middle = e.offset.y.0 + e.size.height.0 / 3.0;
-                                let index = tops.with(|t| t.iter().rposition(|&top| top <= middle));
+                                let index = tops.with(|t| {
+                                    t.partition_point(|&top| top <= middle).checked_sub(1)
+                                });
                                 if let Some(i) = index
                                     && i as f64 + 1.0 != untracked(page)
                                 {
@@ -843,20 +906,18 @@ pub fn PdfViewer(props: PdfViewerProps, cx: Scope<PdfViewerEvent>) -> impl IntoE
                             })
                             .child(
                                 // Wider than the view, zoomed in: it scrolls sideways too.
-                                scroll().horizontal().child(
+                                page_scroll().horizontal().child(
                                     view()
                                         .items_center()
                                         .style_with(move |s| {
                                             s.min_w(px(room.get()))
                                                 .gap(px(GAP))
                                                 .px(px(GAP))
-                                                .py(px(GAP + 4.0))
+                                                .pt(px(padding.get().0))
+                                                .pb(px(padding.get().1))
                                         })
                                         .child(each(
-                                            move || {
-                                                (0..pages_len.get().unwrap_or(0))
-                                                    .collect::<Vec<_>>()
-                                            },
+                                            move || visible.get().collect::<Vec<_>>(),
                                             |i| *i,
                                             move |i: ReadSignal<usize>, _| {
                                                 page_view(i.get_untracked())

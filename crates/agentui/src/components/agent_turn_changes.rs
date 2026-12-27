@@ -1,6 +1,6 @@
 //! AgentTurnChanges and its parts: agentui's
-//! `src/components/agent-turn-changes.tsx`, written by hand (tools/tsx2rs
-//!, "The turn's family by hand"): the files a turn changed
+//! `src/components/agent-turn-changes.tsx`, written by hand: the files a
+//! turn changed
 //! under its answer, opened from its footer, and the pages it drew on.
 // tsx2rs-override: src/components/agent-turn-changes.tsx#AgentTurnChangesProvider
 // source-sha256: d51b0120705934cbe8df015228936f530bb2ba153e3264ae91c0c39329ac97e0
@@ -21,17 +21,12 @@ use nsh_core::{LineHeight, prelude::*};
 
 use crate::components::diff_block::{
     DiffBlockLabels, DiffFile, DiffFileSummary, DiffLabels, DiffNumbers, DiffStatus, diff_block,
-    diff_files_card, diff_totals, parse_unified_diff,
+    diff_files_card, diff_totals, parsed_files,
 };
 use crate::func::Func;
 use crate::style::PartTestId;
 use crate::theme::{color, number};
 use crate::ui::icon::{IconName, IconTone, glyph_stroked};
-
-/// agentui's `diffFiles`: the files `files` gives, else those `diff` reads.
-fn files_of(diff: &str, files: Option<Vec<DiffFile>>) -> Vec<DiffFile> {
-    files.unwrap_or_else(|| parse_unified_diff(diff))
-}
 
 fn summaries(files: &[DiffFile]) -> Vec<DiffFileSummary> {
     files.iter().map(DiffFileSummary::from).collect()
@@ -85,7 +80,7 @@ pub fn AgentTurnChangesProvider(
 ) -> impl IntoElement {
     let own = signal(untracked(|| props.default_open.get()));
     provide_context(Changes {
-        files: computed(move || props.diff.with(|d| files_of(d, props.files.get()))),
+        files: parsed_files(move || (props.diff.get(), props.files.get())),
         open: computed(move || props.open.get().unwrap_or_else(|| own.get())),
         set_open: Rc::new(move |next| {
             own.set(next);
@@ -303,9 +298,15 @@ pub fn AgentTurnChanges(
 ) -> impl IntoElement {
     let shared = use_context::<Changes>();
     let shared_files = shared.as_ref().map(|s| s.files);
-    let files = computed(move || match (props.diff.get(), props.files.get()) {
-        (None, None) => shared_files.map(|f| f.get()).unwrap_or_default(),
-        (diff, files) => files_of(&diff.unwrap_or_default(), files),
+    let local = parsed_files(move || (props.diff.get().unwrap_or_default(), props.files.get()));
+    let files = computed(move || {
+        if props.diff.with(Option::is_none)
+            && props.files.with(Option::is_none)
+            && let Some(shared) = shared_files
+        {
+            return shared.get();
+        }
+        local.get()
     });
     let labels = computed(move || {
         let mut l = props.labels.get();

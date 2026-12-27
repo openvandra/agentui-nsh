@@ -36,6 +36,20 @@ for (const rtl of [false, true]) {
           row.project ? `role:button[New conversation in ${row.name}]` : `id:sidebar-mark:${row.id}`,
         )!;
         const distance = (b: typeof box) => (rtl ? b.x + b.width / 2 - box.x : box.x + box.width - b.x - b.width / 2);
+        if (mode === "touch") {
+          expect(app.count(`role:button[More for ${row.name}]`)).toBe(0);
+          const time = row.id === "sync" ? app.layout("text:40m")! : null;
+          const end = distance(second) - (time ? time.width + 8 : 0);
+          columns[1].push(end);
+          // Inset rows have 4pt after a 24pt action or 8pt after a 16pt mark.
+          expect(Math.round(end)).toBe(16);
+          if (row.status) {
+            const status = app.layout(`id:sidebar-row:${row.id} >> role:image[${row.status}]`)!;
+            columns[2].push(distance(status));
+            expect(Math.abs(second.y + second.height / 2 - status.y - status.height / 2)).toBeLessThanOrEqual(1);
+          }
+          continue;
+        }
         columns[0].push(distance(more));
         columns[1].push(distance(second));
         expect(Math.abs(more.y + more.height / 2 - second.y - second.height / 2)).toBeLessThanOrEqual(1);

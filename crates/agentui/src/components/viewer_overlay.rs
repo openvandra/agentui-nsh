@@ -22,7 +22,7 @@ use nsh_core::{
 
 use super::viewer::{ViewerFrameEnd, ViewerFrameTitlebar, viewer_tool};
 use super::viewer_parts::{ViewerOverlayRow, ViewerOverlaySystemRow, apply_titlebar_row};
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     node::Node,
     popup::{ModalLook, ModalPlace, Popup, PopupParts},
@@ -322,7 +322,7 @@ pub fn ViewerOverlay(props: ViewerOverlayProps, cx: Scope<ViewerOverlayEvent>) -
                     }),
             )
             .child(
-                scroll()
+                page_scroll()
                     .min_h_0()
                     .flex_1()
                     .items_center()
@@ -431,7 +431,10 @@ pub fn ViewerOverlay(props: ViewerOverlayProps, cx: Scope<ViewerOverlayEvent>) -
                 .p_0()
                 .outline_none()
                 .style_with(move |s| {
+                    let (left, right) = crate::style::safe_sides();
                     crate::popup::place_popup(s, place.get())
+                        .pl(px(left))
+                        .pr(px(right))
                         .bg(color::background())
                         .text_color(color::foreground())
                         .text_size(px(number::text_sm()))

@@ -18,7 +18,7 @@ use crate::components::floating_button::floating_button;
 use crate::components::markdown::{MarkdownHeading, MarkdownOutlineRegistry};
 use crate::func::Func;
 use crate::popup::PopupParts;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::style::PartTestId;
 use crate::theme::{color, number};
 use crate::ui::button::{ButtonSize, ButtonVariant, button};
@@ -608,7 +608,7 @@ fn observed_outline(props: MessageOutlineProps, cx: Scope<MessageOutlineEvent>) 
                         .child(props.children)
                         .into_element()
                 } else {
-                    scroll()
+                    page_scroll()
                         .element_ref(&scroll_ref)
                         .when_some(part_id(props.test_id, "scroll"), |e, id| e.test_id(&id))
                         .flex_1()
@@ -833,7 +833,7 @@ fn outline_pill_bar(
                     .offset(|| px(4.0))
                     .z_index(50)
                     .child(
-                        scroll()
+                        page_scroll()
                             .popup_dialog()
                             .optional_label(move || Some(title()))
                             .p_3()

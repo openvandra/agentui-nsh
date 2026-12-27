@@ -80,7 +80,7 @@ pub use shelf::*;
 pub use takeover::*;
 pub use voice::*;
 
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 use crate::{
     theme::color,
     ui::{
@@ -88,6 +88,10 @@ use crate::{
         icon::{IconName, glyph_stroked},
     },
 };
+
+/// A pasted file's bytes pass through the app's script, which has 256 MB in
+/// all: a larger one arrives without them (a copied file is a path, any size).
+const PASTE_MAX: u64 = 64 << 20;
 
 /// A file in the composer's value (agentui's `ComposerAttachment`).
 #[derive(Debug, Clone, PartialEq, Default, JsObject)]
@@ -2121,6 +2125,11 @@ pub struct ComposerCx {
 }
 
 impl ComposerCx {
+    /// Closes the compact add button's sheet when an embedded tool acts.
+    pub(crate) fn close_sheet(self) {
+        self.sheet.set(false);
+    }
+
     /// Refreshes the native field's context after a direct session edit.
     fn sync_sink_after(self, session: &EditorSession, before: &EditorState) {
         let after = session.state();
@@ -2152,6 +2161,7 @@ impl ComposerCx {
     }
 
     fn focus(self) {
+        self.mark_in_use();
         if let Some(s) = self.session.with(|s| s.clone()) {
             s.focus();
         }
@@ -2902,6 +2912,8 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
         links: links::Links::new(),
         voice: VoiceCx::new(),
     };
+    // With the software keyboard up, a tap outside only puts it away.
+    crate::scroll::typing_field(move || cxv.editor_focused.get());
     cxv.escape.replace(Rc::new(move || {
         // Recalling, Escape returns to the draft; editing, it puts the
         // message back, before it stops.
@@ -4089,6 +4101,7 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
                         height.set(h);
                     }
                 })
+                .paste_max_size(PASTE_MAX)
                 .on_paste_files(move |paste: &RichEditorPastedFiles| {
                     if paste.files.is_empty() && paste.too_large.is_empty() && paste.uris.is_empty()
                     {
@@ -4631,7 +4644,7 @@ impl SuggestList {
                                 }
                             }),
                         )
-                        .child(scroll().flex_shrink(1.0).min_h_0().child(
+                        .child(popup_scroll().flex_shrink(1.0).min_h_0().child(
                             view().flex_col().gap_1().child(each(
                                 move || {
                                     self.matches
@@ -4904,7 +4917,19 @@ pub fn ComposerToolbar(props: ComposerToolbarProps) -> impl IntoElement {
         .role(AccessibilityRole::Toolbar)
         // Background presses focus the editor, but the row is not a Tab stop.
         .focusable(false)
+        // Nor one element for its press, which on iOS hides its buttons from
+        // VoiceOver.
+        .accessible(false)
         .label(move || composer.labels.get().toolbar)
+        // On one line the toolbar sits over the editor; let touches outside its
+        // buttons fall through to the editor and hold-to-talk cover underneath.
+        .pointer_events(move || {
+            if composer.line.get() {
+                PointerEvents::BoxNone
+            } else {
+                PointerEvents::Auto
+            }
+        })
         .flex_row()
         .w_full()
         .min_w_0()
@@ -4939,7 +4964,15 @@ pub fn ComposerToolbar(props: ComposerToolbarProps) -> impl IntoElement {
                     .accessibility_label(move || Some(composer.labels.get().tools))
                     .disabled(composer.disabled)
                     .test_id(&composer.id("tools"))
-                    .on_press(move || composer.sheet.set(true))
+                    .on_press(move || {
+                        // Dismiss the software keyboard before presenting the modal sheet
+                        // so UIKit does not restore the editor as first responder when the
+                        // sheet (or a picker opened from it) closes, matching web behavior.
+                        if !is_desktop() {
+                            dismiss_keyboard();
+                        }
+                        composer.sheet.set(true);
+                    })
                     .child(glyph_stroked(|| IconName::PlusSign, None, "2").size(px(16.0)))
             },
         ))
@@ -4953,7 +4986,12 @@ pub fn ComposerToolbar(props: ComposerToolbarProps) -> impl IntoElement {
                     .accessibility_label(move || Some(composer.labels.get().options))
                     .disabled(composer.disabled)
                     .test_id(&composer.id("options"))
-                    .on_press(move || composer.sheet.set(true))
+                    .on_press(move || {
+                        if !is_desktop() {
+                            dismiss_keyboard();
+                        }
+                        composer.sheet.set(true);
+                    })
                     .child(glyph_stroked(|| IconName::SlidersHorizontal, None, "2").size(px(16.0)))
             },
         ))

@@ -30,7 +30,7 @@ use super::{
     floating_button::floating_button,
     media_viewer::MediaKind,
 };
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     func::Func,
     node::Content,
@@ -1643,25 +1643,34 @@ fn image_item(
                 )
             })),
     )
-    .child(when(
-        move || state() == MediaStatus::Done && shown.get().is_some(),
-        move || {
-            crate::ui::attachment::attachment_actions()
-                .child(dynamic(move || {
-                    let i = item();
-                    part(&i.actions, at, "actions", g.render.get())
-                        .unwrap_or_else(|| view().hidden().into_element())
-                }))
-                .children(image_actions(
-                    move || {
+    .child(
+        when(
+            move || state() == MediaStatus::Done && shown.get().is_some(),
+            move || {
+                crate::ui::attachment::attachment_actions()
+                    .child(dynamic(move || {
                         let i = item();
-                        i.src.or(shown.get()).unwrap_or_default()
-                    },
-                    false,
-                    move || g.words(),
-                ))
-        },
-    ))
+                        part(&i.actions, at, "actions", g.render.get())
+                            .unwrap_or_else(|| view().hidden().into_element())
+                    }))
+                    .children(image_actions(
+                        move || {
+                            let i = item();
+                            i.src.or(shown.get()).unwrap_or_default()
+                        },
+                        false,
+                        move || g.words(),
+                    ))
+            },
+        )
+        // Reserve the two icon buttons without mounting controls for a
+        // source that is not ready. Otherwise the whole row moves on load.
+        .otherwise(|| {
+            crate::ui::attachment::attachment_actions()
+                .child(view().size_6())
+                .child(view().size_6())
+        }),
+    )
     .into_element()
 }
 
@@ -2019,7 +2028,7 @@ fn player_item(
                         .open(move || transcript_open.get())
                         .reveal(true)
                         .content(
-                            scroll()
+                            page_scroll()
                                 .mt_1()
                                 .max_h_60()
                                 .style_with(|s| {

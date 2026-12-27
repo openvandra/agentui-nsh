@@ -1,5 +1,5 @@
-//! AgentEvent: agentui's `src/components/agent-event.tsx`, written by hand
-//!. Its details
+//! AgentEvent: agentui's `src/components/agent-event.tsx`, written by hand.
+//! Its details
 //! are its children (agentui's `details`): a Rust caller's `.child(..)`.
 // tsx2rs-override: src/components/agent-event.tsx#AgentEvent
 // source-sha256: 041442fbd3cc7ce39961bf49c84f4c07264851b07a9329e7e1755fce460e36bb
@@ -11,7 +11,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::style::PartTestId;
 use crate::theme::{color, number};
 use crate::ui::icon::{IconName, IconTone, glyph_stroked};
@@ -442,7 +442,7 @@ pub fn AgentEvent(props: AgentEventProps, cx: Scope<AgentEventEvent>) -> impl In
                             }))
                     })
                     .child(
-                        scroll()
+                        page_scroll()
                             .max_h_96()
                             .child(view().child(props.children).child(when(
                                 move || props.children.get().is_empty(),

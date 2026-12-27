@@ -1,6 +1,5 @@
 //! Keys of the rows of a list of elements a render builds by statements
-//! (agentui's `parts.push(<LongRun key={at} />)` in a loop; tools/tsx2rs
-//!, "Lists built by statements").
+//! (agentui's `parts.push(<LongRun key={at} />)` in a loop).
 //!
 //! React knows an element of such a list by its `key`, or by its place in
 //! the list without one; a [`Key`] is that, with the shape the row was made

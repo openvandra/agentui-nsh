@@ -1,5 +1,5 @@
-//! Browser: agentui's `src/components/browser.tsx`, written by hand in Rust
-//!: tabs, panes (with narrow stacked switching),
+//! Browser: agentui's `src/components/browser.tsx`, written by hand in Rust:
+//! tabs, panes (with narrow stacked switching),
 //! address bar and start page, tab hover previews and context menus, and page
 //! dispatch across web, media, PDF, table, code, diff, terminal, files, custom
 //! and start views.

@@ -1,5 +1,4 @@
 //! Conversation hand-written runtime shared by conversation components.
-//!.
 
 pub mod describe_command;
 pub mod highlight;

@@ -1,9 +1,9 @@
 [package]
 name = "agentui-nsh"
-version = "0.1.41"
+version = "0.1.42"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/Bowl42/agentui-nsh"
+repository = "https://github.com/openvandra/agentui-nsh"
 publish = false
 keywords = ["nshm"]
 

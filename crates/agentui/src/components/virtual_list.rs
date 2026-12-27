@@ -120,7 +120,7 @@ pub fn VirtualList(props: VirtualListProps, cx: Scope<VirtualListEvent>) -> impl
         keys: props.keys,
     });
     // nsh's list (this module's `virtual_list` is the component's constructor).
-    crate::scroll::virtual_list(count, move |at: Position| {
+    crate::scroll::page_list(count, move |at: Position| {
         // A recycled cell shows another item: its content is the renderer's for that key.
         dynamic(move || {
             let index = at.index();

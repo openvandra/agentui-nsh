@@ -1,5 +1,5 @@
-//! AgentTurn: agentui's `src/components/agent-turn.tsx`, written by hand
-//!. Its steps, rows, folds,
+//! AgentTurn: agentui's `src/components/agent-turn.tsx`, written by hand.
+//! Its steps, rows, folds,
 //! failures, live calls and segments are agentui's, as the TSX library
 //! lays them out on nsh: a turn's work folds under one line ("Worked for
 //! 2m"), a run of steps under its line ("Explored 3 files, ran a command"),
@@ -74,7 +74,7 @@ use crate::conversation::turn::{
     turn_explorations, turn_runs, unresolved_failures,
 };
 use crate::func::Func;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 
 /// A custom line-tone classifier for command output (`agentui`'s `outputTone`).
 pub type OutputToneFn = Func<dyn Fn(&str, &AgentTurnPart) -> OutputTone>;
@@ -155,6 +155,10 @@ pub struct AgentTurnProps {
     /// Its state.
     #[prop(default)]
     pub status: Prop<AgentTurnStatus>,
+    /// While the reader is above the end, keep a running turn's header
+    /// and work at their current height when its answer becomes durable.
+    #[prop(default)]
+    pub reading_history: Prop<bool>,
     /// Its parts, in order; keep each part's id and type for its life.
     #[prop(default = vec![])]
     pub parts: Prop<Vec<AgentTurnPart>>,
@@ -345,6 +349,7 @@ impl Shared {
 #[derive(Clone, Copy)]
 struct Turn {
     shared: Shared,
+    reading_history: Prop<bool>,
     labels: Memo<AgentTurnLabels>,
     output_tone: Memo<Option<OutputToneFn>>,
     stalled: Memo<bool>,
@@ -545,12 +550,39 @@ fn working_text(
     v.into_element()
 }
 
+fn line_text(title: impl IntoReactive<SharedString>, size: TextSize) -> nsh_core::prelude::Text {
+    txt(title, size, TextTone::Muted, TextWeight::Normal)
+        .min_w_0()
+        .flex_shrink(1.0)
+        .truncate()
+}
+
+// Only live tools need a shader. Keep the full title in the text node so
+// the platform can ellipsize it again when the column changes width.
+fn tool_line(
+    title: impl Fn() -> SharedString + Copy + 'static,
+    size: TextSize,
+    running: Memo<bool>,
+) -> AnyElement {
+    when(running, move || {
+        crate::shimmer::shimmer(|| true, size.font_size(), line_text(title, size))
+    })
+    .otherwise(move || line_text(title, size))
+    .into_element()
+}
+
+enum FoldLabel {
+    Work(Memo<Option<SharedString>>),
+    Run(Memo<bool>),
+    Plain,
+}
+
 /// A fold's line (the TSX library's `FoldSummary`): its words in the
 /// summary's own type, a chevron after them.
 fn fold_summary(
     test_id: impl Fn() -> SharedString + Copy + 'static,
     title: impl Fn() -> SharedString + Copy + 'static,
-    active: Option<Memo<Option<SharedString>>>,
+    label: FoldLabel,
     description: Option<Memo<Option<SharedString>>>,
     icon_el: Option<AnyElement>,
     expanded: impl Fn() -> bool + Copy + 'static,
@@ -558,8 +590,8 @@ fn fold_summary(
 ) -> AnyElement {
     let id = untracked(test_id);
     let active_id = format!("{id}:active");
-    let words = match active {
-        Some(active) => when(
+    let words = match label {
+        FoldLabel::Work(active) => when(
             move || active.with(Option::is_some),
             move || {
                 working_text(
@@ -569,15 +601,19 @@ fn fold_summary(
                 )
             },
         )
-        .otherwise(move || txt(title, TextSize::Sm2, TextTone::Muted, TextWeight::Normal))
+        .otherwise(move || line_text(title, TextSize::Sm2))
         .into_element(),
-        None => txt(title, TextSize::Sm2, TextTone::Muted, TextWeight::Normal).into_element(),
+        FoldLabel::Run(running) => tool_line(title, TextSize::Sm2, running),
+        FoldLabel::Plain => line_text(title, TextSize::Sm2).into_element(),
     };
     let mut b = nsh_base::button()
         .test_id(&id)
         .expanded(move || Some(expanded()))
         .on_press(press)
         .self_start()
+        .max_w(relative(1.0))
+        .min_w_0()
+        .flex_shrink(1.0)
         .flex_row()
         .items_center()
         .gap_2()
@@ -731,7 +767,7 @@ fn disclosure(turn: Turn, d: Disclosure) -> AnyElement {
     if let Some((has, progress, running)) = d.progress {
         let k = key.clone();
         let line = {
-            let mut t = view().min_w_0().child(progress);
+            let mut t = view().min_w_0().flex_shrink(1.0).child(progress);
             if let Some(k) = &k {
                 t = t.test_id(&format!("{k}:progress"));
             }
@@ -820,6 +856,7 @@ pub fn AgentTurn(props: AgentTurnProps, cx: Scope<AgentTurnEvent>) -> impl IntoE
     });
     let turn = Turn {
         shared,
+        reading_history: props.reading_history,
         labels,
         output_tone,
         stalled: computed(move || props.connection.with(Option::is_some)),
@@ -1138,8 +1175,19 @@ fn segment(turn: Turn, input: SegmentInput) -> AnyElement {
         )),
         ..turn
     };
+    // Only a segment that actually streamed while mounted may retain
+    // its work. Scrolling through older turns must never unfold them.
+    let held = signal(false);
+    effect(move || {
+        if !turn.reading_history.get() {
+            held.set(false);
+        } else if status.get() == AgentTurnStatus::Running && answered.get() {
+            held.set(true);
+        }
+    });
     let next_default = computed(move || {
-        status.get() != AgentTurnStatus::Done
+        held.get()
+            || status.get() != AgentTurnStatus::Done
             || !answered.get()
             || steps.get() == Some(AgentTurnSteps::Error)
     });
@@ -1209,6 +1257,7 @@ fn segment(turn: Turn, input: SegmentInput) -> AnyElement {
     let thought_only = computed(move || {
         !continued.get()
             && steps.get().is_none()
+            && !held.get()
             && status.get() == AgentTurnStatus::Done
             && shape.with(|s| {
                 s.last_work.is_some_and(|l| {
@@ -1253,7 +1302,7 @@ fn segment(turn: Turn, input: SegmentInput) -> AnyElement {
             && !nested.get()
             && (shape.with(|s| s.last_work.is_some())
                 || steps.get().is_some()
-                || (status.get() == AgentTurnStatus::Running
+                || ((held.get() || status.get() == AgentTurnStatus::Running)
                     && (continued.get() || parts.with(|p| !p.is_empty()))))
     });
     let closed_failures = computed(move || {
@@ -1303,7 +1352,7 @@ fn segment(turn: Turn, input: SegmentInput) -> AnyElement {
                 .child(fold_summary(
                     move || work_key.get(),
                     move || title.get(),
-                    Some(active),
+                    FoldLabel::Work(active),
                     Some(closed_failures),
                     None,
                     move || open.get(),
@@ -1812,7 +1861,9 @@ fn part_row(row: Rc<SegRow>, id: SharedString, index: ReadSignal<usize>) -> AnyE
             fold_summary(
                 key,
                 move || run_title.get(),
-                None,
+                FoldLabel::Run(computed(move || {
+                    run_icon.get() && !turn.stalled.get() && !turn.ended.get()
+                })),
                 None,
                 Some(
                     when(run_icon, move || {
@@ -1851,7 +1902,7 @@ fn part_row(row: Rc<SegRow>, id: SharedString, index: ReadSignal<usize>) -> AnyE
                             .unwrap_or_default()
                     })
                 },
-                None,
+                FoldLabel::Plain,
                 None,
                 Some(
                     view()
@@ -1937,12 +1988,17 @@ fn text_or_slot(
         when(
             move || part.with(|p| text_of(p).is_some()),
             move || {
-                txt(
+                let text = txt(
                     move || part.with(|p| text_of(p).unwrap_or_default()),
                     size,
                     tone,
                     TextWeight::Normal,
-                )
+                );
+                if field == "progress" {
+                    text.truncate()
+                } else {
+                    text
+                }
             },
         )
     })
@@ -1965,9 +2021,11 @@ fn reasoning(turn: Turn, part: Memo<AgentTurnPart>) -> AnyElement {
             (l.thought)(part.with(|p| p.duration.clone()))
         }
     });
+    let pages =
+        crate::window::Pages::new(move || part.with(|p| p.text.clone().unwrap_or_default()));
     let paragraphs = computed(move || {
-        part.with(|p| {
-            let t = p.text.as_deref().unwrap_or("").trim().to_string();
+        pages.text.with(|page| {
+            let t = page.trim().to_string();
             static SPLIT: std::sync::LazyLock<regex::Regex> =
                 std::sync::LazyLock::new(|| regex::Regex::new(r"\n\s*\n").unwrap());
             SPLIT
@@ -1996,6 +2054,9 @@ fn reasoning(turn: Turn, part: Memo<AgentTurnPart>) -> AnyElement {
             .into_element(),
             meta: None,
             detail: Some(Rc::new(move || {
+                if part.with_untracked(|p| p.slot("details")) {
+                    return turn.shared.slot(body_id.clone(), "details");
+                }
                 view()
                     .test_id(&format!("{body_id}:body"))
                     .relative()
@@ -2012,6 +2073,7 @@ fn reasoning(turn: Turn, part: Memo<AgentTurnPart>) -> AnyElement {
                             .w(px(1.0))
                             .style_with(|s| s.bg(color::border())),
                     )
+                    .child(pages.controls())
                     .child(each(
                         move || paragraphs.get().into_iter().enumerate().collect::<Vec<_>>(),
                         |(i, _): &(usize, SharedString)| *i,
@@ -2122,6 +2184,7 @@ fn superseded(turn: Turn, part: Memo<AgentTurnPart>) -> AnyElement {
                 });
                 let inner = Turn {
                     shared,
+                    reading_history: Prop::from(false),
                     labels: turn.labels,
                     output_tone: turn.output_tone,
                     stalled: computed(|| false),
@@ -2296,11 +2359,10 @@ fn tool_call(turn: Turn, part: Memo<AgentTurnPart>, folded: Memo<bool>) -> AnyEl
                     move || shared.slot(part.with_untracked(|p| p.id.clone()), "title"),
                 )
                 .otherwise(move || {
-                    txt(
+                    tool_line(
                         move || title.get(),
                         if phone() { TextSize::Md } else { TextSize::Sm2 },
-                        TextTone::Muted,
-                        TextWeight::Normal,
+                        running,
                     )
                 })
                 .into_element(),
@@ -2365,35 +2427,35 @@ fn tool_call(turn: Turn, part: Memo<AgentTurnPart>, folded: Memo<bool>) -> AnyEl
 fn call_details(turn: Turn, part: Memo<AgentTurnPart>, id: SharedString) -> AnyElement {
     let expanded = signal(false);
     let has_command = computed(move || part.with(|p| p.command.is_some()));
-    let lines = computed(move || {
-        part.with(|p| {
-            let o = p.output.as_deref().unwrap_or("");
-            let o = o.strip_suffix('\n').unwrap_or(o);
-            o.split('\n')
+    let lines = signal(Vec::<SharedString>::new());
+    let index = crate::window::streaming_worker(
+        |raw: SharedString, _| {
+            raw.strip_suffix('\n')
+                .unwrap_or(&raw)
+                .split('\n')
                 .map(|l| SharedString::from(l.to_string()))
                 .collect::<Vec<_>>()
-        })
+        },
+        move |next| lines.set(next),
+    );
+    effect(move || {
+        let raw = part.with(|p| p.output.clone().unwrap_or_default());
+        let small = raw.len() <= 8192;
+        index(raw, small);
     });
     let shown = computed(move || {
-        let all = lines.get();
-        if expanded.get() {
-            part.with(|p| {
-                p.output
-                    .as_deref()
-                    .unwrap_or("")
-                    .split('\n')
-                    .enumerate()
-                    .map(|(i, l)| (i, SharedString::from(l.to_string())))
-                    .collect::<Vec<_>>()
-            })
-        } else {
-            let start = all.len().saturating_sub(4);
-            all[start..]
-                .iter()
+        lines.with(|all| {
+            let first = if expanded.get() {
+                0
+            } else {
+                all.len().saturating_sub(4)
+            };
+            all.iter()
                 .enumerate()
-                .map(|(i, l)| (start + i, l.clone()))
+                .skip(first)
+                .map(|(i, l)| (i, l.clone()))
                 .collect::<Vec<_>>()
-        }
+        })
     });
     let kind = computed(move || part.with(tool_kind));
     let described = computed(move || part.with(|p| p.description.is_some()));
@@ -2502,23 +2564,52 @@ fn call_details(turn: Turn, part: Memo<AgentTurnPart>, id: SharedString) -> AnyE
                                 .on_press(move || expanded.set(true))
                                 .child(text(move || {
                                     (turn.labels.get().earlier_lines)(
-                                        (lines.with(Vec::len) - 4) as f64,
+                                        lines.with(Vec::len).saturating_sub(4) as f64,
                                     )
                                 }))
                         },
                     ))
-                    .child(
-                        scroll()
-                            .test_id(&format!("{oid}:output"))
-                            .max_h(px(320.0))
-                            .px_3()
-                            .py_2()
-                            .child(
-                                view()
-                                    .selectable(true)
-                                    .child(output_text(turn, part, shown)),
-                            ),
-                    )
+                    .child({
+                        let list_id = format!("{oid}:output");
+                        when(
+                            move || expanded.get() && lines.with(Vec::len) > 64,
+                            move || {
+                                crate::scroll::page_list(
+                                    move || lines.with(Vec::len),
+                                    move |at| {
+                                        let row = computed(move || {
+                                            lines.with(|all| {
+                                                let i = at.index();
+                                                all.get(i)
+                                                    .map(|l| (i, l.clone()))
+                                                    .into_iter()
+                                                    .collect::<Vec<_>>()
+                                            })
+                                        });
+                                        view()
+                                            .selectable(true)
+                                            .px_3()
+                                            .child(output_text(turn, part, row))
+                                    },
+                                )
+                                .h(px(320.))
+                                .estimated_item_size(px(18.))
+                                .test_id(&list_id)
+                            },
+                        )
+                        .otherwise(move || {
+                            page_scroll()
+                                .test_id(&format!("{oid}:output"))
+                                .max_h(px(320.0))
+                                .px_3()
+                                .py_2()
+                                .child(
+                                    view()
+                                        .selectable(true)
+                                        .child(output_text(turn, part, shown)),
+                                )
+                        })
+                    })
                     .child(when(
                         move || {
                             part.with(|p| {
@@ -2561,14 +2652,7 @@ fn call_details(turn: Turn, part: Memo<AgentTurnPart>, id: SharedString) -> AnyE
                     p.diff.as_deref().is_some_and(|d| !d.is_empty()) || p.diff_files.is_some()
                 })
             },
-            move || {
-                let did = did.clone();
-                edit_diff(
-                    turn,
-                    computed(move || part.with(|p| diff_files_of(p, "change"))),
-                    &format!("turn-diff:{did}"),
-                )
-            },
+            move || edit_diff(turn, part, &format!("turn-diff:{did}")),
         ))
         .child(when(turn.can_expand, move || {
             let id = id.clone();
@@ -2639,144 +2723,222 @@ fn output_text(
 }
 
 /// The TSX library's `TurnEditDiff`: a compact diff, five lines until shown all.
-fn edit_diff(turn: Turn, files: Memo<Vec<DiffFile>>, test_id: &str) -> AnyElement {
+fn edit_diff(turn: Turn, part: Memo<AgentTurnPart>, test_id: &str) -> AnyElement {
     let expanded = signal(false);
-    let count = computed(move || {
-        files.with(|f| {
-            f.iter()
-                .map(|f| f.hunks.iter().map(|h| h.lines.len()).sum::<usize>())
-                .sum::<usize>()
-        })
-    });
     #[derive(Clone, PartialEq)]
     enum DiffRow {
         Header(SharedString),
         Line(DiffLineType, Option<u32>, SharedString),
     }
-    let rows = computed(move || {
-        let mut left = if expanded.get() { usize::MAX } else { 5 };
-        let mut out: Vec<(String, DiffRow)> = Vec::new();
-        files.with(|files| {
-            for (fi, file) in files.iter().enumerate() {
-                for (hi, hunk) in file.hunks.iter().enumerate() {
-                    if left == 0 {
-                        return;
-                    }
-                    let take = hunk.lines.len().min(left);
-                    left -= take;
-                    let header = match &hunk.section {
-                        Some(s) => format!("@@ {} {s}", hunk.new_start),
-                        None => format!("@@ {}", hunk.new_start),
-                    };
-                    out.push((format!("{fi}:{hi}:header"), DiffRow::Header(header.into())));
-                    for (li, line) in hunk.lines[..take].iter().enumerate() {
-                        out.push((
-                            format!("{fi}:{hi}:{li}"),
-                            DiffRow::Line(
-                                line.kind,
-                                line.new_line.or(line.old_line),
-                                line.text.clone(),
-                            ),
-                        ));
+    #[derive(Default, PartialEq)]
+    struct Rows {
+        items: Vec<DiffRow>,
+        count: usize,
+        preview: usize,
+    }
+    fn index(files: Vec<DiffFile>) -> Rows {
+        let mut rows = Rows::default();
+        for file in files {
+            for hunk in file.hunks {
+                let header = match hunk.section {
+                    Some(section) => format!("@@ {} {section}", hunk.new_start),
+                    None => format!("@@ {}", hunk.new_start),
+                };
+                rows.items.push(DiffRow::Header(header.into()));
+                for line in hunk.lines {
+                    rows.items.push(DiffRow::Line(
+                        line.kind,
+                        line.new_line.or(line.old_line),
+                        line.text,
+                    ));
+                    rows.count += 1;
+                    if rows.count <= 5 {
+                        rows.preview = rows.items.len();
                     }
                 }
             }
+        }
+        rows
+    }
+    let rows = signal(Rows::default());
+    effect(move || {
+        let raw = part.with(|p| {
+            p.diff
+                .clone()
+                .filter(|s| p.diff_files.is_none() && crate::window::large(s))
         });
-        out
+        if let Some(raw) = raw {
+            crate::window::worker(
+                move |_| {
+                    index(diff_files_of(
+                        &AgentTurnPart {
+                            diff: Some(raw),
+                            ..Default::default()
+                        },
+                        "change",
+                    ))
+                },
+                move |result| rows.set(result),
+            );
+        } else {
+            rows.set(part.with(|p| index(diff_files_of(p, "change"))));
+        }
     });
+    let count = computed(move || rows.with(|r| r.count));
+    let list_id = format!("{test_id}:lines");
+    let key = |(i, row): &(usize, DiffRow)| {
+        (
+            *i,
+            match row {
+                DiffRow::Header(_) => 0,
+                DiffRow::Line(DiffLineType::Added, ..) => 1,
+                DiffRow::Line(DiffLineType::Removed, ..) => 2,
+                DiffRow::Line(..) => 3,
+            },
+        )
+    };
+    let draw = |row: ReadSignal<(usize, DiffRow)>, _| {
+        let r = untracked(|| row.with(|(_, r)| r.clone()));
+        match r {
+            DiffRow::Header(_) => mono(txt(
+                move || {
+                    row.with(|(_, r)| {
+                        if let DiffRow::Header(h) = r {
+                            h.clone()
+                        } else {
+                            SharedString::default()
+                        }
+                    })
+                },
+                TextSize::Xs,
+                TextTone::Muted,
+                TextWeight::Normal,
+            ))
+            .px_2()
+            .style_with(|s| s.bg(color::sidebar()))
+            .into_element(),
+            DiffRow::Line(kind, _, _) => {
+                let get = move || {
+                    row.with(|(_, r)| {
+                        if let DiffRow::Line(k, n, t) = r {
+                            (*k, *n, t.clone())
+                        } else {
+                            (DiffLineType::Context, None, SharedString::default())
+                        }
+                    })
+                };
+                view()
+                    .flex_row()
+                    .min_w_0()
+                    .style_with(move |s| match kind {
+                        DiffLineType::Added => s.bg(color::muted()),
+                        DiffLineType::Removed => s.bg(color::muted().opacity(0.5)),
+                        DiffLineType::Context => s,
+                    })
+                    .child(
+                        mono(txt(
+                            move || {
+                                get()
+                                    .1
+                                    .map(|n| SharedString::from(n.to_string()))
+                                    .unwrap_or_default()
+                            },
+                            TextSize::Xs,
+                            TextTone::Subtle,
+                            TextWeight::Normal,
+                        ))
+                        .w_10()
+                        .flex_shrink_0()
+                        .text_right()
+                        .pr_2(),
+                    )
+                    .child(
+                        mono(txt(
+                            move || match get().0 {
+                                DiffLineType::Added => SharedString::from("+"),
+                                DiffLineType::Removed => "−".into(),
+                                DiffLineType::Context => " ".into(),
+                            },
+                            TextSize::Xs,
+                            TextTone::Subtle,
+                            TextWeight::Normal,
+                        ))
+                        .w_4()
+                        .flex_shrink_0(),
+                    )
+                    .child(
+                        mono(txt(
+                            move || get().2,
+                            TextSize::Xs,
+                            TextTone::Default,
+                            TextWeight::Normal,
+                        ))
+                        .flex_1()
+                        .min_w_0(),
+                    )
+                    .into_element()
+            }
+        }
+    };
+
     view()
         .test_id(test_id)
         .overflow_hidden()
         .border_1()
         .rounded(px(number::radius_md()))
         .style_with(|s| s.border_color(color::border()).bg(color::background()))
-        .child(view().selectable(true).child(each(
-            move || rows.get(),
-            |(k, _): &(String, DiffRow)| k.clone(),
-            |row, _| {
-                let r = untracked(|| row.with(|(_, r)| r.clone()));
-                match r {
-                    DiffRow::Header(_) => mono(txt(
+        .child(
+            view().selectable(true).child(
+                when(
+                    move || expanded.get() && count.get() > 64,
+                    move || {
+                        crate::scroll::page_list(
+                            move || rows.with(|r| r.items.len()),
+                            move |at| {
+                                each(
+                                    move || {
+                                        rows.with(|r| {
+                                            let i = at.index();
+                                            r.items
+                                                .get(i)
+                                                .cloned()
+                                                .map(|row| (i, row))
+                                                .into_iter()
+                                                .collect::<Vec<_>>()
+                                        })
+                                    },
+                                    key,
+                                    draw,
+                                )
+                            },
+                        )
+                        .h(px(360.))
+                        .estimated_item_size(px(18.))
+                        .test_id(&list_id)
+                    },
+                )
+                .otherwise(move || {
+                    each(
                         move || {
-                            row.with(|(_, r)| {
-                                if let DiffRow::Header(h) = r {
-                                    h.clone()
+                            rows.with(|r| {
+                                let len = if expanded.get() {
+                                    r.items.len()
                                 } else {
-                                    SharedString::default()
-                                }
+                                    r.preview
+                                };
+                                r.items[..len]
+                                    .iter()
+                                    .cloned()
+                                    .enumerate()
+                                    .collect::<Vec<_>>()
                             })
                         },
-                        TextSize::Xs,
-                        TextTone::Muted,
-                        TextWeight::Normal,
-                    ))
-                    .px_2()
-                    .style_with(|s| s.bg(color::sidebar()))
-                    .into_element(),
-                    DiffRow::Line(kind, _, _) => {
-                        let get = move || {
-                            row.with(|(_, r)| {
-                                if let DiffRow::Line(k, n, t) = r {
-                                    (*k, *n, t.clone())
-                                } else {
-                                    (DiffLineType::Context, None, SharedString::default())
-                                }
-                            })
-                        };
-                        view()
-                            .flex_row()
-                            .min_w_0()
-                            .style_with(move |s| match kind {
-                                DiffLineType::Added => s.bg(color::muted()),
-                                DiffLineType::Removed => s.bg(color::muted().opacity(0.5)),
-                                DiffLineType::Context => s,
-                            })
-                            .child(
-                                mono(txt(
-                                    move || {
-                                        get()
-                                            .1
-                                            .map(|n| SharedString::from(n.to_string()))
-                                            .unwrap_or_default()
-                                    },
-                                    TextSize::Xs,
-                                    TextTone::Subtle,
-                                    TextWeight::Normal,
-                                ))
-                                .w_10()
-                                .flex_shrink_0()
-                                .text_right()
-                                .pr_2(),
-                            )
-                            .child(
-                                mono(txt(
-                                    move || match get().0 {
-                                        DiffLineType::Added => SharedString::from("+"),
-                                        DiffLineType::Removed => "−".into(),
-                                        DiffLineType::Context => " ".into(),
-                                    },
-                                    TextSize::Xs,
-                                    TextTone::Subtle,
-                                    TextWeight::Normal,
-                                ))
-                                .w_4()
-                                .flex_shrink_0(),
-                            )
-                            .child(
-                                mono(txt(
-                                    move || get().2,
-                                    TextSize::Xs,
-                                    TextTone::Default,
-                                    TextWeight::Normal,
-                                ))
-                                .flex_1()
-                                .min_w_0(),
-                            )
-                            .into_element()
-                    }
-                }
-            },
-        )))
+                        key,
+                        draw,
+                    )
+                }),
+            ),
+        )
         .child(when(
             move || !expanded.get() && count.get() > 5,
             move || {
@@ -3130,6 +3292,7 @@ pub fn AgentTurnStep(props: AgentTurnStepProps, cx: Scope<AgentTurnStepEvent>) -
     let all = computed(move || vec![part.get()]);
     let turn = Turn {
         shared,
+        reading_history: Prop::from(false),
         labels,
         output_tone,
         stalled: computed(|| false),

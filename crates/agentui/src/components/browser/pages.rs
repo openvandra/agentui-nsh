@@ -34,7 +34,7 @@ use super::{
     },
     toolbar::start_page,
 };
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     components::{
         browser_remote::{BrowserRemoteInput, BrowserRemoteSurface},
@@ -1210,127 +1210,133 @@ pub fn BrowserPageView(
                         ])
                     })
                     .child(
-                        scroll().test_id("browser-diff").flex_1().min_h_0().child(
-                            view()
-                                .flex_col()
-                                .child(when(
-                                    move || files.with(|f| f.len() > 1),
-                                    move || {
-                                        let current_name = computed(move || {
-                                            let list = files.get();
-                                            let chosen = picked.get();
-                                            chosen
-                                                .and_then(|c| {
-                                                    list.iter()
-                                                        .find(|f| f.name == c)
-                                                        .map(|f| f.name.clone())
-                                                })
-                                                .or_else(|| list.first().map(|f| f.name.clone()))
-                                        });
-                                        view()
-                                            .border_b(px(1.0))
-                                            .px_2()
-                                            .py_2()
-                                            .style_with(|s| s.border_color(color::border()))
-                                            .child(
-                                                diff_file_list()
-                                                    .files(move || {
-                                                        files.with(|list| {
-                                                            list.iter()
-                                                                .map(|f| DiffFileSummary {
-                                                                    name: f.name.clone(),
-                                                                    status: f.status,
-                                                                    added: Some(f.added),
-                                                                    removed: Some(f.removed),
-                                                                    id: None,
-                                                                })
-                                                                .collect::<Vec<_>>()
-                                                        })
+                        page_scroll()
+                            .test_id("browser-diff")
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .child(when(
+                                        move || files.with(|f| f.len() > 1),
+                                        move || {
+                                            let current_name = computed(move || {
+                                                let list = files.get();
+                                                let chosen = picked.get();
+                                                chosen
+                                                    .and_then(|c| {
+                                                        list.iter()
+                                                            .find(|f| f.name == c)
+                                                            .map(|f| f.name.clone())
                                                     })
-                                                    .current(move || current_name.get())
-                                                    .labels(diff_labels)
-                                                    .on_select(move |name: &SharedString| {
-                                                        picked.set(Some(name.clone()))
-                                                    }),
-                                            )
-                                    },
-                                ))
-                                .child(dynamic(move || {
-                                    let list = files.get();
-                                    let listed = list.len() > 1;
-                                    let shown: Vec<DiffFile> = if listed {
-                                        let chosen = picked.get();
-                                        let found = chosen
-                                            .as_deref()
-                                            .and_then(|c| {
-                                                list.iter().find(|f| f.name.as_ref() == c)
-                                            })
-                                            .or_else(|| list.first());
-                                        found.cloned().into_iter().collect()
-                                    } else {
-                                        list
-                                    };
-                                    let dl = diff_labels();
-                                    view()
-                                        .flex_col()
-                                        .children(shown.into_iter().map(move |file| {
-                                            let name = diff_file_name(&file, &dl);
-                                            let has_hunks = !file.hunks.is_empty();
-                                            let file_stat = file.clone();
+                                                    .or_else(|| {
+                                                        list.first().map(|f| f.name.clone())
+                                                    })
+                                            });
                                             view()
-                                                .role(AccessibilityRole::Region)
-                                                .label(name.clone())
-                                                .flex_col()
-                                                .child(when(
-                                                    move || !listed,
-                                                    move || {
-                                                        let fs = file_stat.clone();
-                                                        view()
-                                                            .flex_row()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .border_b(px(1.0))
-                                                            .px_3()
-                                                            .py_2()
-                                                            .style_with(|s| {
-                                                                s.border_color(color::border())
-                                                                    .bg(color::background())
-                                                                    .font_family(mono_family())
-                                                                    .text_size(
-                                                                        px(number::text_xs()),
-                                                                    )
-                                                            })
-                                                            .child(
-                                                                text(name.clone())
-                                                                    .flex_shrink(1.0)
-                                                                    .min_w_0()
-                                                                    .number_of_lines(1)
-                                                                    .font_weight(
-                                                                        FontWeight::MEDIUM,
-                                                                    ),
-                                                            )
-                                                            .child(when(
-                                                                move || has_hunks,
-                                                                move || {
-                                                                    diff_stat()
-                                                                        .added(fs.added)
-                                                                        .removed(fs.removed)
-                                                                        .labels(diff_labels)
-                                                                },
-                                                            ))
-                                                    },
-                                                ))
+                                                .border_b(px(1.0))
+                                                .px_2()
+                                                .py_2()
+                                                .style_with(|s| s.border_color(color::border()))
                                                 .child(
-                                                    diff_file_content()
-                                                        .file(file)
+                                                    diff_file_list()
+                                                        .files(move || {
+                                                            files.with(|list| {
+                                                                list.iter()
+                                                                    .map(|f| DiffFileSummary {
+                                                                        name: f.name.clone(),
+                                                                        status: f.status,
+                                                                        added: Some(f.added),
+                                                                        removed: Some(f.removed),
+                                                                        id: None,
+                                                                    })
+                                                                    .collect::<Vec<_>>()
+                                                            })
+                                                        })
+                                                        .current(move || current_name.get())
                                                         .labels(diff_labels)
-                                                        .wrap(move || wrap.get())
-                                                        .numbers(numbers)
-                                                        .gutter(DiffGutter::Wide),
+                                                        .on_select(move |name: &SharedString| {
+                                                            picked.set(Some(name.clone()))
+                                                        }),
                                                 )
-                                        }))
-                                })),
-                        ),
+                                        },
+                                    ))
+                                    .child(dynamic(move || {
+                                        let list = files.get();
+                                        let listed = list.len() > 1;
+                                        let shown: Vec<DiffFile> = if listed {
+                                            let chosen = picked.get();
+                                            let found = chosen
+                                                .as_deref()
+                                                .and_then(|c| {
+                                                    list.iter().find(|f| f.name.as_ref() == c)
+                                                })
+                                                .or_else(|| list.first());
+                                            found.cloned().into_iter().collect()
+                                        } else {
+                                            list
+                                        };
+                                        let dl = diff_labels();
+                                        view().flex_col().children(shown.into_iter().map(
+                                            move |file| {
+                                                let name = diff_file_name(&file, &dl);
+                                                let has_hunks = !file.hunks.is_empty();
+                                                let file_stat = file.clone();
+                                                view()
+                                                    .role(AccessibilityRole::Region)
+                                                    .label(name.clone())
+                                                    .flex_col()
+                                                    .child(when(
+                                                        move || !listed,
+                                                        move || {
+                                                            let fs = file_stat.clone();
+                                                            view()
+                                                                .flex_row()
+                                                                .items_center()
+                                                                .gap_2()
+                                                                .border_b(px(1.0))
+                                                                .px_3()
+                                                                .py_2()
+                                                                .style_with(|s| {
+                                                                    s.border_color(color::border())
+                                                                        .bg(color::background())
+                                                                        .font_family(mono_family())
+                                                                        .text_size(px(
+                                                                            number::text_xs(),
+                                                                        ))
+                                                                })
+                                                                .child(
+                                                                    text(name.clone())
+                                                                        .flex_shrink(1.0)
+                                                                        .min_w_0()
+                                                                        .number_of_lines(1)
+                                                                        .font_weight(
+                                                                            FontWeight::MEDIUM,
+                                                                        ),
+                                                                )
+                                                                .child(when(
+                                                                    move || has_hunks,
+                                                                    move || {
+                                                                        diff_stat()
+                                                                            .added(fs.added)
+                                                                            .removed(fs.removed)
+                                                                            .labels(diff_labels)
+                                                                    },
+                                                                ))
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        diff_file_content()
+                                                            .file(file)
+                                                            .labels(diff_labels)
+                                                            .wrap(move || wrap.get())
+                                                            .numbers(numbers)
+                                                            .gutter(DiffGutter::Wide),
+                                                    )
+                                            },
+                                        ))
+                                    })),
+                            ),
                     );
                 if let Some(act) =
                     render_slot(untracked(|| p.page_actions_key.get()), "page-actions")

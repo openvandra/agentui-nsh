@@ -12,14 +12,17 @@ for (const colorScheme of ["light", "dark"] as const)
     expect(long.width).toBeLessThanOrEqual(320);
     expect(long.height).toBeGreaterThan(app.layout("text:acme-west")!.height * 1.5);
     await app.press("role:button[Copy as text]");
-    expect(app.clipboard()).toContain('Region\tDeploys\tNote\nacme-west\t42\t"Slow, then ""fixed"""');
     await app.waitFor("role:button[Copied]");
+    expect(app.clipboard()).toContain('Region\tDeploys\tNote\nacme-west\t42\t"Slow, then ""fixed"""');
     for (const [label, format, type] of [
       ["CSV", "csv", "text/csv"],
       ["Markdown", "markdown", "text/markdown"],
     ]) {
       await app.press("role:button[Download]");
       await app.press(`role:menuitem[${label}]`);
+      await app.waitUntil(() =>
+        app.texts().some((text) => text.startsWith('{"file"') && JSON.parse(text).format === format),
+      );
       const result = JSON.parse(app.texts().find((t) => t.startsWith('{"file"'))!);
       expect(result.format).toBe(format);
       expect(result.file.type).toBe(type);

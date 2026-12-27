@@ -67,8 +67,8 @@ use std::rc::Rc;
 
 use nsh_core::{element::Idiom, platform::ReservedRegionKind, prelude::*};
 // The idiom JS sees: over the prelude's.
-use crate::platform::idiom;
-use crate::scroll::scroll;
+use crate::platform::{idiom, shell};
+use crate::scroll::page_scroll;
 
 use super::project_picker::{AppProject, own_name, project_name};
 use crate::func::Func;
@@ -128,8 +128,12 @@ pub struct Layout {
     pub sidebar_actions: Signal<Option<SidebarActions>>,
     /// Open as a book (two screens side by side across a vertical fold).
     pub book: Memo<bool>,
-    /// The book fold's hinge and second screen start, in points.
+    /// The book fold's hinge and second screen start, in points from the
+    /// app's start.
     pub book_segments: Memo<Option<Segments>>,
+    /// What the system keeps at the window's left and right, out of the app
+    /// (an iPhone's, see [`crate::style::safe_sides`]), in points.
+    pub sides: Memo<(f32, f32)>,
     /// The sidebar pinned as a book's first screen (no panel beside).
     pub pinned: Memo<bool>,
     /// End padding keeping a pinned sidebar's rows clear of the hinge.
@@ -168,6 +172,12 @@ pub struct Layout {
     /// by stacking, so raising it (or lowering the main area) would put the
     /// main area's stops before the sidebar's.
     pub edge: Signal<Option<Place>>,
+    /// agentui's `shellBar`: the host has a bar of its own at the screen's
+    /// end for the sidebar and the panel.
+    pub shell_bar: Memo<bool>,
+    /// How far over the window's foot that bar's last button ends, where the
+    /// composer ends too (agentui's `--shell-bottom`), in points.
+    pub shell_bottom: Memo<f32>,
     /// Gives the main area the keyboard's focus (agentui's
     /// `#agent-app-main`, `tabIndex={-1}`): the skip link's target, and
     /// where the focus goes from a closing panel with no trigger on the page.
@@ -206,16 +216,16 @@ pub fn use_agent_app_layout() -> Layout {
     if let Some(l) = use_context::<Layout>() {
         return l;
     }
-    let phone = matches!(idiom(), Idiom::Phone);
     let no = computed(|| false);
     Layout {
-        phone: computed(move || phone),
+        phone: computed(|| matches!(shell::idiom(), Idiom::Phone)),
         folded: no,
         rail_controls: no,
         toggle_label: computed(|| SharedString::from("Toggle Sidebar")),
         sidebar_actions: signal(None),
         book: no,
         book_segments: computed(|| None),
+        sides: computed(|| (0.0, 0.0)),
         pinned: no,
         pinned_end: computed(|| None),
         tabletop: computed(|| None),
@@ -233,6 +243,8 @@ pub fn use_agent_app_layout() -> Layout {
         titlebar_panel: signal(None),
         titlebar_panel_width: signal(0.0),
         edge: signal(None),
+        shell_bar: no,
+        shell_bottom: computed(|| 0.0),
         focus_main: stored(Rc::new(|| {}) as Rc<dyn Fn()>),
         input: computed(|| None),
         panel: signal(None),
@@ -369,6 +381,25 @@ pub struct AgentAppProps {
     /// The sidebar folds while a panel is open beside (default true).
     #[prop(default = true)]
     pub fold_for_panel: Prop<bool>,
+    /// agentui's `shellBar`: the host has a bar of its own at the screen's
+    /// end for the sidebar and the panel (an iPhone Duo's column). A phone's
+    /// sidebar then opens from the end and fills the page, its header has no
+    /// button for it, and wider, the phone has the titlebar and the sidebar
+    /// beside the main area at its own width, not at the fold. The bar has
+    /// the app's areas: `rail` is not drawn.
+    #[prop(default)]
+    pub shell_bar: Prop<bool>,
+    /// How far over the window's foot that bar's last button ends, in points
+    /// (agentui's `--shell-bottom`): the composer ends there too.
+    #[prop(default = 24.0)]
+    pub shell_bottom: Prop<f64>,
+    /// agentui's `minMainWidthBesideSidebar`: how narrow the main area gets
+    /// for the sidebar to have its width, where that is less than
+    /// `min_main_width`.
+    pub min_main_width_beside_sidebar: Prop<Option<f64>>,
+    /// The sidebar's sheet open (a phone's, or folded), as the app asks; see
+    /// `SheetOpenChange`.
+    pub sheet_open: Prop<Option<bool>>,
     /// Where the app's areas are from 640pt (default `"column"`).
     #[prop(default)]
     pub rail_placement: Prop<AgentAppRailPlacement>,
@@ -403,6 +434,14 @@ pub enum AgentAppEvent {
     /// The sidebar opened or closed (`onOpenChange`).
     #[args(open)]
     OpenChange(bool),
+    /// The sidebar's sheet opened or closed, by whatever did it.
+    #[args(open)]
+    SheetOpenChange(bool),
+    /// Whether the sidebar is a sheet, at first and as that changes: on a
+    /// phone, a foldable's outer screen, or folded for want of room. A button
+    /// of the app's opens it with `sheet_open` then, and with `open` otherwise.
+    #[args(sheet)]
+    SidebarSheetChange(bool),
     /// The width the reader dragged the sidebar to, in points (`onSidebarWidthChange`).
     #[args(width)]
     SidebarWidthChange(f64),
@@ -812,6 +851,50 @@ fn SheetReset(_props: SheetResetProps) -> impl IntoElement {
 #[derive(Debug, Clone, PartialEq, Props)]
 struct SheetResetProps {}
 
+/// The sidebar's sheet as the app asks for it, and the app told of it. A
+/// component, so that it runs under the provider that has the sheet.
+#[component]
+fn SheetControl(props: SheetControlProps, cx: Scope<SheetControlEvent>) -> impl IntoElement {
+    if let Some(s) = use_context::<SidebarContext>().map(|c| c.0) {
+        effect(move || {
+            if let Some(open) = props.open.get()
+                && untracked(|| s.open_mobile.get()) != open
+            {
+                untracked(|| (s.set_open_mobile.get())(open));
+            }
+        });
+        effect(move || {
+            let sheet = s.is_mobile.get();
+            untracked(|| cx.emit(SheetControlEvent::Mode(sheet)));
+        });
+        let told = stored(untracked(|| s.open_mobile.get()));
+        effect(move || {
+            let open = s.open_mobile.get();
+            if told.replace(open) != open {
+                untracked(|| cx.emit(SheetControlEvent::Change(open)));
+            }
+        });
+    }
+    view().hidden()
+}
+
+/// The props of [`SheetControl`].
+#[derive(Debug, Clone, PartialEq, Props)]
+struct SheetControlProps {
+    open: Prop<Option<bool>>,
+}
+
+/// The events of a [`SheetControl`].
+#[derive(Debug, Clone, PartialEq, Event)]
+enum SheetControlEvent {
+    /// It opened or closed.
+    #[args(open)]
+    Change(bool),
+    /// The sidebar is a sheet, or no longer.
+    #[args(sheet)]
+    Mode(bool),
+}
+
 /// agentui's `AgentApp`: an agent app's page, its sidebar (an
 /// AgentAppSidebar) and the main area for what is open. ⌘B or Ctrl+B
 /// opens and closes the sidebar. The main area is never narrower than
@@ -823,7 +906,12 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
     if let Some(seen) = untracked(|| props.idiom.get()) {
         crate::platform::see_idiom(&seen);
     }
-    let phone = matches!(idiom(), Idiom::Phone);
+    // A phone, whichever of its screens the app is on; `phone`, a phone's
+    // layout, goes with the screen.
+    let handset = matches!(idiom(), Idiom::Phone);
+    let phone = computed(|| matches!(shell::idiom(), Idiom::Phone));
+    let shell_bar = computed(move || props.shell_bar.get());
+    let keyboard = computed(move || props.keyboard.get().unwrap_or_else(|| keyboard_height().0));
     let coarse = !matches!(idiom(), Idiom::Desktop);
     // Until the reader drags it: the default, wider for a finger.
     let dragged = signal(None::<f64>);
@@ -833,23 +921,41 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
     let sidebar_inset = signal(None::<bool>);
     let rail_in_sidebar =
         computed(move || props.rail_placement.get() == AgentAppRailPlacement::Sidebar);
-    let has_rail = computed(move || props.rail.with(Option::is_some));
+    // A host's bar has the areas: no rail beside it, whatever the app gives.
+    let has_rail = computed(move || props.rail.with(Option::is_some) && !props.shell_bar.get());
+    // The app is between what the system keeps at the sides, on either of a
+    // foldable's screens, and where the screens meet is told from its start.
+    let sides = computed(crate::style::safe_sides);
     // agentui's `useSegments` over nsh's `reserved_regions()`: a vertical
     // division is a book fold (`horizontal-viewport-segments: 2`), a
     // horizontal division is tabletop (`vertical-viewport-segments: 2`).
+    // Open flat a phone reports no division, though the fold is still there:
+    // its two halves are the screens, so nothing lies on it and nothing
+    // moves as the phone bends. Beside a host's bar the sidebar has a width of
+    // its own instead, as the system's own apps do there.
     let book_segments = computed(move || {
-        if phone {
+        if phone.get() {
             return None;
         }
+        let flat = || {
+            let middle = f64::from((window().width.0 / 2.0 - sides.get().0).round());
+            (handset && !shell_bar.get()).then_some(Segments {
+                hinge: middle,
+                start: middle,
+            })
+        };
         reserved_regions()
             .iter()
             .find(|r| {
                 r.kind == ReservedRegionKind::Division && r.bounds.size.height > r.bounds.size.width
             })
             .map(|r| Segments {
-                hinge: f64::from(r.bounds.origin.x.0.round()),
-                start: f64::from((r.bounds.origin.x.0 + r.bounds.size.width.0).round()),
+                hinge: f64::from((r.bounds.origin.x.0 - sides.get().0).round()),
+                start: f64::from(
+                    (r.bounds.origin.x.0 + r.bounds.size.width.0 - sides.get().0).round(),
+                ),
             })
+            .or_else(flat)
     });
     let tabletop = computed(move || {
         reserved_regions()
@@ -863,7 +969,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
             })
     });
     let input = computed(move || LayoutInput {
-        phone,
+        phone: phone.get(),
         coarse,
         area: area.get(),
         rail: has_rail.get(),
@@ -879,6 +985,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         min_sidebar: props.min_sidebar_width.get(),
         max_sidebar: props.max_sidebar_width.get(),
         min_main: props.min_main_width.get(),
+        min_main_beside: props.min_main_width_beside_sidebar.get(),
         min_touch_main: if props.no_touch_main_width.get() {
             None
         } else {
@@ -899,7 +1006,8 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
     }
     let column = computed(move || !rail_in_sidebar.get() && has_rail.get());
     let cards = computed(move || folded.get() && sidebar_inset.get() == Some(true));
-    let titlebar_on = computed(move || !phone && props.titlebar.get());
+    let titlebar_on =
+        computed(move || props.titlebar.get() && (!handset || (shell_bar.get() && !phone.get())));
     let rail_width = computed(move || if column.get() { shape::RAIL_WIDTH } else { 0.0 });
     // agentui's main area (`tabIndex={-1}`): focused by the skip link and
     // by a closing panel with no trigger, no stop of Tab otherwise. nsh has
@@ -913,13 +1021,14 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         main.focus();
     }) as Rc<dyn Fn()>);
     let layout = Layout {
-        phone: computed(move || phone),
+        phone,
         folded,
         rail_controls: folded,
         toggle_label: computed(move || props.labels.get().toggle_sidebar),
         sidebar_actions: signal(None),
         book,
         book_segments,
+        sides,
         pinned,
         pinned_end,
         tabletop,
@@ -937,6 +1046,15 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         titlebar_panel: signal(None),
         titlebar_panel_width: signal(0.0),
         edge: signal(None),
+        shell_bar,
+        // The bar is put away for the keyboard, which the composer then rests on.
+        shell_bottom: computed(move || {
+            if keyboard.get() > 0.0 {
+                8.0
+            } else {
+                props.shell_bottom.get() as f32
+            }
+        }),
         focus_main,
         input: computed(move || Some(input.get())),
         panel,
@@ -1041,12 +1159,20 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         .flex_1()
         .min_h_0()
         .app_class(move || {
-            (titlebar_on.get() && !split.get()).then(|| SharedString::from("pe-2 pb-2"))
+            // Beside a host's bar the card goes on to the screen's foot.
+            (titlebar_on.get() && !split.get())
+                .then(|| SharedString::from(if shell_bar.get() { "pe-2" } else { "pe-2 pb-2" }))
         })
         .child(sheet_reset())
+        .child(
+            sheet_control()
+                .open(props.sheet_open)
+                .on_change(move |open: &bool| cx.emit(AgentAppEvent::SheetOpenChange(*open)))
+                .on_mode(move |sheet: &bool| cx.emit(AgentAppEvent::SidebarSheetChange(*sheet))),
+        )
         // The column at the start edge from 640pt: the app's rail, or, folded, the sidebar's own.
         .child(when(
-            move || !phone && !rail_in_sidebar.get() && (has_rail.get() || folded.get()),
+            move || !phone.get() && !rail_in_sidebar.get() && (has_rail.get() || folded.get()),
             move || {
                 // As tall as the app (agentui's column in the wrapper's row).
                 view().flex_row().flex_shrink_0().self_stretch().child(
@@ -1091,7 +1217,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
     let root = element_ref();
     let surface = signal(None::<(f32, f32)>);
     let measure_surface = move || {
-        if !phone {
+        if !handset {
             return;
         }
         spawn(async move {
@@ -1109,6 +1235,10 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         .w_full()
         .h_full()
         .min_h_0()
+        // The bar's column is the window's colour, as the titlebar's row is.
+        .app_class(move || {
+            (shell_bar.get() && titlebar_on.get()).then(|| SharedString::from("bg-frame"))
+        })
         .element_ref(&root)
         .on_layout(move |_: &Bounds<Points>| measure_surface())
         // agentui's `data-resizing:cursor-ew-resize data-resizing:select-none`:
@@ -1121,7 +1251,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
             } else {
                 s
             };
-            if !phone {
+            if !handset {
                 return s;
             }
             let win_h = window().height.0;
@@ -1135,11 +1265,17 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
                 .titlebar_insets
                 .with(|i| i.and_then(|i| i.bottom))
                 .unwrap_or(0.0) as f32;
-            let kb = props.keyboard.get().unwrap_or_else(|| keyboard_height().0);
+            let kb = keyboard.get();
+            // Beside a host's bar the page goes on to the screen's foot, and
+            // the composer keeps clear of the home indicator itself.
+            let foot = if shell_bar.get() { 0.0 } else { safe.bottom.0 };
             let pad_top = (safe.top.0.max(sys_top) - surf_top).max(0.0);
             let pad_bottom =
-                (kb.max(safe.bottom.0).max(sys_bottom) - (win_h - surf_bottom).max(0.0)).max(0.0);
+                (kb.max(foot).max(sys_bottom) - (win_h - surf_bottom).max(0.0)).max(0.0);
             let s = if pad_top > 0.0 { s.pt(px(pad_top)) } else { s };
+            let (start, end) = sides.get();
+            let s = if start > 0.0 { s.pl(px(start)) } else { s };
+            let s = if end > 0.0 { s.pr(px(end)) } else { s };
             if pad_bottom > 0.0 {
                 s.pb(px(pad_bottom))
             } else {
@@ -1193,11 +1329,8 @@ struct MainAreaProps {
 fn MainArea(props: MainAreaProps) -> impl IntoElement {
     let layout = use_agent_app_layout();
     let inset = crate::has::read("variant=inset");
-    let card = move || {
-        !matches!(idiom(), Idiom::Phone)
-            && inset.is_some_and(|n| n.get() > 0)
-            && !layout.split.get()
-    };
+    let card =
+        move || !layout.phone.get() && inset.is_some_and(|n| n.get() > 0) && !layout.split.get();
     // The CoverPages opened in it take its corners, the inset card's
     // (`rounded-xl` beside an inset sidebar, not on a phone): read here, under
     // the provider, where the count is (`has::read` finds it from a body
@@ -1277,6 +1410,11 @@ pub struct AgentAppHeaderProps {
     /// The app's buttons, e.g. to open a side panel: drawn where the header
     /// is, the titlebar's row where there is one ([`ActionsPlace`]).
     pub actions: Prop<Option<Renderer<ActionsPlace>>>,
+    /// Port-only: a phone's header keeps the sidebar's button though the
+    /// host's bar has one (`shellBar`), on a page whose sidebar is not the
+    /// one the bar's opens.
+    #[prop(default)]
+    pub sidebar_button: Prop<bool>,
     /// agentui's `labels`.
     #[prop(default)]
     pub labels: Prop<AgentAppHeaderLabels>,
@@ -1318,7 +1456,14 @@ pub fn AgentAppHeader(
         }
     };
     let has_heading = move || props.heading.with(Option::is_some);
-    let has_title = move || props.title.with(Option::is_some) || has_heading();
+    // An empty title is a page with a heading of its own: beside a host's bar
+    // its row goes too, as agentui's does with none.
+    let has_title = move || {
+        props.title.with(|t| {
+            t.as_ref()
+                .is_some_and(|t| !t.is_empty() || !layout.shell_bar.get())
+        }) || has_heading()
+    };
     // The heading: the app's node, else the title's text.
     let title_part = move |key: &'static str, titlebar: bool, class: &'static str| {
         when(has_heading, move || {
@@ -1359,10 +1504,25 @@ pub fn AgentAppHeader(
             project_name().project(project).icon(false).into_element()
         }
     };
-    if matches!(idiom(), Idiom::Phone) {
+    let handset = matches!(idiom(), Idiom::Phone);
+    let phone_header = move || {
         // On a phone: the sidebar's button, what is open in the middle, its
-        // project under it, and the app's actions; each a finger's size.
-        return view()
+        // project under it, and the app's actions; each a finger's size. The
+        // same on a foldable's inner screen, so what is open from it stays
+        // open as the phone folds; no button where the sidebar is beside it
+        // for good or the rail has it.
+        let has_toggle = move || {
+            (!layout.shell_bar.get() || props.sidebar_button.get())
+                && !layout.pinned.get()
+                && (!layout.rail_controls.get() || layout.rail_in_sidebar.get())
+        };
+        // A host's bar has the sidebar's button: with nothing else to show,
+        // no row left empty over the page. (The actions are a renderer, given
+        // whether or not it draws any: an untitled page has none here.)
+        let shows = move || {
+            !layout.shell_bar.get() || has_title() || has_project() || props.sidebar_button.get()
+        };
+        when(shows, move || crate::scroll::shield(view())
             .test_id("agent-app-header")
             .h_12()
             .flex_shrink_0()
@@ -1371,14 +1531,17 @@ pub fn AgentAppHeader(
             .gap_0p5()
             .px_1()
             .child(
-                crate::ui::button::button()
-                    .variant(GHOST)
-                    .size(ButtonSize::IconLg)
-                    .accessibility_label(move || Some(props.labels.get().toggle_sidebar))
-                    .on_press(toggle)
-                    .size_10()
-                    .app_class(Some(SharedString::from("text-muted-foreground")))
-                    .child(icon(IconName::Menu01)),
+                when(has_toggle, move || {
+                    crate::ui::button::button()
+                        .variant(GHOST)
+                        .size(ButtonSize::IconLg)
+                        .accessibility_label(move || Some(props.labels.get().toggle_sidebar))
+                        .on_press(toggle)
+                        .size_10()
+                        .app_class(Some(SharedString::from("text-muted-foreground")))
+                        .child(icon(IconName::Menu01))
+                })
+                .otherwise(|| view().size_10()),
             )
             .child(
                 view()
@@ -1424,11 +1587,12 @@ pub fn AgentAppHeader(
                     .app_class(Some(SharedString::from("text-muted-foreground")))
                     .child(place_actions(props.actions, "actions", false, 0.0, panel)),
             )
-            .into_element();
-    }
+        )
+        .into_element()
+    };
     let header = move || {
         let coarse = !matches!(idiom(), Idiom::Desktop);
-        view()
+        crate::scroll::shield(view())
             .test_id("agent-app-header")
             .flex_row()
             .flex_shrink_0()
@@ -1561,7 +1725,11 @@ pub fn AgentAppHeader(
             });
         }
     });
-    when(move || !layout.titlebar.get(), header).into_element()
+    when(
+        move || !layout.titlebar.get(),
+        move || if handset { phone_header() } else { header() },
+    )
+    .into_element()
 }
 
 /// The props of [`AgentAppColumn`].
@@ -1611,6 +1779,7 @@ pub struct AgentAppDockProps {
 /// under the hinge.
 #[component]
 pub fn AgentAppDock(props: AgentAppDockProps) -> impl IntoElement {
+    // A phone's column is narrow on both its screens: as near the edges.
     let phone = matches!(idiom(), Idiom::Phone);
     let layout = use_agent_app_layout();
     let dock = element_ref();
@@ -1634,6 +1803,13 @@ pub fn AgentAppDock(props: AgentAppDockProps) -> impl IntoElement {
             }
         });
     };
+    // Bent where it stands, the dock is laid out as before: nothing else
+    // would measure it.
+    effect(move || {
+        if layout.tabletop.get().is_some() {
+            measure();
+        }
+    });
     let bottom_screen = computed(move || {
         let t = layout.tabletop.get()?;
         let bottom = foot.get()?;
@@ -1646,7 +1822,9 @@ pub fn AgentAppDock(props: AgentAppDockProps) -> impl IntoElement {
         .relative()
         .flex_shrink_0()
         .style_with(move |s| {
-            let s = if phone {
+            let s = if layout.shell_bar.get() {
+                s.pb(px(layout.shell_bottom.get()))
+            } else if phone {
                 // AgentApp already clears the home indicator and keyboard on a phone.
                 s.pb_2()
             } else {
@@ -1720,7 +1898,7 @@ pub fn AgentAppStart(props: AgentAppStartProps) -> impl IntoElement {
         .flex_1()
         .min_h_0()
         .child(
-            scroll().test_id("agent-app-start-room").flex_1().min_h_0().py_6().child(
+            page_scroll().test_id("agent-app-start-room").flex_1().min_h_0().py_6().child(
                 view()
                     .test_id("agent-app-start-heading")
                     .w_full()
@@ -1889,7 +2067,7 @@ fn panel_bar(
     key: &'static str,
 ) -> AnyElement {
     let coarse = !matches!(idiom(), Idiom::Desktop);
-    view()
+    crate::scroll::shield(view())
         .test_id("agent-app-panel-bar")
         .flex_row()
         .flex_shrink_0()
@@ -1927,7 +2105,7 @@ fn titlebar_panel_bar(
     actions: Prop<Option<Renderer<ActionsPlace>>>,
     bar: ElementRef,
 ) -> AnyElement {
-    view()
+    crate::scroll::shield(view())
         .test_id("agent-app-panel-bar")
         .element_ref(&bar)
         .flex_row()
@@ -2266,9 +2444,10 @@ pub fn AgentAppPanels(
             return None;
         }
         let seg = layout.book_segments.get()?;
-        let win_w = f64::from(window().width.0.round());
+        let (start, end) = layout.sides.get();
+        let width = f64::from(window().width.0.round() - start - end);
         Some((
-            (win_w - seg.start).max(0.0),
+            (width - seg.start).max(0.0),
             (seg.start - seg.hinge).max(0.0),
         ))
     });
@@ -2599,8 +2778,9 @@ pub fn AgentAppPanels(
                 } else {
                     safe_area().top.0
                 };
+                let sides = crate::style::clear_sides(true, true, 0.0);
                 Some(SharedString::from(format!(
-                    "gap-0 overflow-hidden border-0 bg-background inset-0 h-auto w-full max-w-none rounded-none pt-[{top_pad}px]"
+                    "gap-0 overflow-hidden border-0 bg-background inset-0 left-0 right-0 h-auto w-full max-w-none rounded-none pt-[{top_pad}px]{sides}"
                 )))
             } else {
                 let top = if layout.titlebar.get() {
@@ -2612,8 +2792,9 @@ pub fn AgentAppPanels(
                 } else {
                     safe_area().top.0 + 8.0
                 };
+                let right = layout.sides.get().1 + 8.0;
                 Some(SharedString::from(format!(
-                    "gap-0 overflow-hidden border-0 bg-background rounded-xl top-[{top}px] right-2 bottom-2 h-auto w-112 max-w-112"
+                    "gap-0 overflow-hidden border-0 bg-background rounded-xl top-[{top}px] right-[{right}px] bottom-2 h-auto w-112 max-w-112"
                 )))
             }
         })

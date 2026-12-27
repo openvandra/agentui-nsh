@@ -207,7 +207,9 @@ fn search_and_selected_group_show_keyboard_focus() {
         .parent;
     let tab = screen.id("role:tab[Local · acme]").unwrap();
     let ring = |id| rings.lock().unwrap().get(&id).copied().unwrap_or(false);
-    assert!(ring(frame));
+    // The search says it by its line and caret: it is focused as the popup
+    // opens, and a ring there is cut by the popup's edges.
+    assert!(!ring(frame));
     app.press_key("left").unwrap();
     app.settle();
     assert!(ring(tab));

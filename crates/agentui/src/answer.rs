@@ -1,6 +1,5 @@
 //! An answer the app sends back for an event the component awaits: agentui's
-//! `await onCreateFolder(parent, name)`, a callback prop returning a promise
-//!.
+//! `await onCreateFolder(parent, name)`, a callback prop returning a promise.
 //!
 //! nsh's events are one way and its main thread never waits for app code,
 //! so the component emits the event with a [`Reply`] in it and awaits the

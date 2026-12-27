@@ -1,6 +1,6 @@
 //! A media viewer's playback (agentui's `media-viewer.tsx`: `useMedia`,
-//! `MediaBar`, `MediaControls`, `VideoView`, `AudioView`), written by hand
-//!. The media element
+//! `MediaBar`, `MediaControls`, `VideoView`, `AudioView`), written by hand.
+//! The media element
 //! is nsh's `video` (a recording too, drawn as nothing: the platform's
 //! player plays its sound), its state the signals of [`Media`], read from
 //! its load, progress, end and error events as agentui reads the
@@ -17,7 +17,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     components::{viewer_status_button, viewer_tool, viewer_unsupported},
     node::{Node, Nodes},
@@ -322,47 +322,48 @@ pub fn captions_overlay(
         let Some(src) = active_src.get() else {
             return;
         };
-        let trimmed = src.trim();
-        if !(trimmed.starts_with("http://")
-            || trimmed.starts_with("https://")
-            || trimmed.starts_with("asset:/"))
-        {
+        if remote_cues.with_untracked(|c| c.as_ref().is_some_and(|(u, _)| *u == src)) {
             return;
         }
-        let already = remote_cues.with_untracked(|c| c.as_ref().is_some_and(|(u, _)| *u == src));
-        if already {
-            return;
-        }
-        let url = src.clone();
+        let cancel = crate::window::Cancel::scoped();
         spawn(async move {
-            let parsed = match fetch(url.as_str()).await {
-                Ok(resp) if resp.ok() => parse_webvtt(&resp.text()),
-                _ => Vec::new(),
+            let trimmed = src.trim();
+            let remote = trimmed.starts_with("http://")
+                || trimmed.starts_with("https://")
+                || trimmed.starts_with("asset:/");
+            let response = if remote {
+                match fetch(trimmed).await {
+                    Ok(resp) if resp.ok() => Some(resp),
+                    _ => return,
+                }
+            } else {
+                None
             };
-            if active_src.get_untracked().as_ref() == Some(&url) {
-                remote_cues.set(Some((url, parsed)));
+            let check = cancel.clone();
+            let input = src.clone();
+            let parsed = nsh_core::element::blocking(move || {
+                if check.stopped() {
+                    return Vec::new();
+                }
+                match response {
+                    Some(resp) => parse_webvtt(&resp.text()),
+                    None => load_webvtt(&input),
+                }
+            })
+            .await
+            .unwrap_or_default();
+            if !cancel.stopped() {
+                remote_cues.set(Some((src, parsed)));
             }
         });
     });
-    let cues = computed(move || {
-        let Some(src) = active_src.get() else {
-            return Vec::new();
-        };
-        let trimmed = src.trim();
-        if trimmed.starts_with("http://")
-            || trimmed.starts_with("https://")
-            || trimmed.starts_with("asset:/")
-        {
-            return remote_cues.with(|c| {
-                c.as_ref()
-                    .filter(|(u, _)| *u == src)
-                    .map(|(_, list)| list.clone())
-                    .unwrap_or_default()
-            });
-        }
-        load_webvtt(&src)
+    let shown = computed(move || {
+        let src = active_src.get()?;
+        remote_cues.with(|c| {
+            let (_, cues) = c.as_ref().filter(|(url, _)| *url == src)?;
+            active_caption(cues, media.current.get())
+        })
     });
-    let shown = computed(move || cues.with(|c| active_caption(c, media.current.get())));
     when(
         move || shown.with(Option::is_some),
         move || {
@@ -1510,7 +1511,7 @@ pub fn audio_body(
         .child(when(
             move || !transcript().is_empty(),
             move || {
-                scroll()
+                page_scroll()
                     .test_id("media-viewer-transcript")
                     .role(AccessibilityRole::List)
                     .label(move || labels().transcript)

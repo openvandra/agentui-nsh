@@ -1,7 +1,6 @@
 // The TSX library's ModelPicker props over agentui's Rust ModelPicker (gallery/ui-faces.tsx
 // exports it): every use, desktop and touch, pages and purposes. JSX slots are renderers keyed by
 // id; the face answers the pin's promise through `pinSave` and passes the JS keyboard's height.
-//, "ModelPicker".
 import { Text, keyboardFrame, signal, type JSX } from "nsh";
 import * as native from "agentui/native";
 import { type ModelPickerProps } from "../src/components/model-picker";

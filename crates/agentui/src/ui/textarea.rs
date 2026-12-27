@@ -116,6 +116,7 @@ pub fn Textarea(props: TextareaProps, cx: Scope<TextareaEvent>) -> impl IntoElem
             focused.set(false);
             cx.emit(TextareaEvent::Blur)
         })
+        .style_with(|s| s.placeholder_color(color::muted_foreground()))
         .style_with(move |s| {
             let s = s
                 .flex_row()

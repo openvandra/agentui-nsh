@@ -1496,6 +1496,57 @@ fn calendar_overrides_preserve_native_selection_and_navigation() {
 }
 
 #[component]
+fn EmptyFields() -> impl IntoElement {
+    view()
+        .child(ui::input().placeholder(Some("Project name".into())))
+        .child(ui::textarea().placeholder(Some("Summarize changes".into())))
+        .child(
+            text("Muted").style_with(|s| s.text_color(agentui::theme::color::muted_foreground())),
+        )
+}
+
+/// Left alone, a placeholder takes the platform's color, which need not be read
+/// on the theme's background.
+#[test]
+fn placeholders_are_muted_in_both_schemes() {
+    use nsh_core::{Color, MountItem, platform::ColorScheme};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    let mut inks = Vec::new();
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let root =
+            nsh_testing::windowed_root::<EmptyFields>().tokens(agentui::theme::snapshot_tokens());
+        let mut config = EngineConfig::new(root);
+        config.environment.color_scheme = scheme;
+        let mut app = Headless::start(config).unwrap();
+        let inputs: Arc<Mutex<HashMap<String, Option<Color>>>> = Arc::default();
+        let seen = Arc::clone(&inputs);
+        app.observe(move |_, batch| {
+            for item in &batch.items {
+                if let MountItem::Input { config, .. } = item {
+                    let ink = config.placeholder_color;
+                    seen.lock().unwrap().insert(config.placeholder.clone(), ink);
+                }
+            }
+        });
+        app.wait_for("text:Muted").unwrap();
+        app.settle();
+        let muted = app.screen().span_style("text:Muted").unwrap().color;
+        let inputs = inputs.lock().unwrap();
+        for placeholder in ["Project name", "Summarize changes"] {
+            assert_eq!(
+                inputs[placeholder],
+                Some(muted),
+                "{placeholder}, {scheme:?}"
+            );
+        }
+        inks.push(muted);
+    }
+    assert_ne!(inks[0], inks[1]);
+}
+
+#[component]
 fn SecondaryCalendar() -> impl IntoElement {
     let direction = signal(ui::Direction::Ltr);
     on_key("cmd+shift+d", move |_| direction.set(ui::Direction::Rtl));

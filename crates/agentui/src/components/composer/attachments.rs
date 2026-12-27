@@ -1,5 +1,5 @@
-//! ComposerAttachments: agentui's row of the message's files over the text
-//!: images as 64-point tiles
+//! ComposerAttachments: agentui's row of the message's files over the text:
+//! images as 64-point tiles
 //! that scroll on their own line, other files as 44-point cards (or, the
 //! `Chip` variant, 24-point chips), as many as fit on one line and a "+N"
 //! that shows the rest. A file's upload is its state: a ring over its
@@ -18,7 +18,7 @@ use nsh_core::keymap::{OverFocused, When};
 use nsh_core::element::{ImageSrc, ReadSignal};
 
 use super::*;
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 
 /// How the files show (agentui's `variant`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PropEnum)]
@@ -869,7 +869,7 @@ pub fn ComposerAttachments(props: ComposerAttachmentsProps) -> impl IntoElement 
         .child(when(
             move || tiles.with(|t| !t.is_empty()),
             move || {
-                scroll()
+                popup_scroll()
                     .test_id(&c.id("attachment-tiles"))
                     .horizontal()
                     .w_full()

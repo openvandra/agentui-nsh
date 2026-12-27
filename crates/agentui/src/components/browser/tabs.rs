@@ -32,7 +32,7 @@ use super::{
     model::{BrowserContentKind, BrowserLabels, BrowserPage, BrowserTab, Pane, TABS_FADE},
     toolbar::{browser_toolbar_button, render_page_icon},
 };
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     node::{Content, Nodes},
     platform::idiom,
@@ -678,7 +678,7 @@ fn strip(
         })
         // Scrollable tablist.
         .child(
-            scroll()
+            page_scroll()
                 .horizontal()
                 .element_ref(&strip_ref)
                 .test_id("browser-tab-scroll")

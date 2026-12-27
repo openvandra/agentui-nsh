@@ -1,6 +1,6 @@
 //! agentui's MessageScroller (`src/components/ui/message-scroller.tsx` over
-//! `src/lib/message-scroller-primitive.tsx`) on nsh's virtualized List
-//!. agentui keeps
+//! `src/lib/message-scroller-primitive.tsx`) on nsh's virtualized List.
+//! agentui keeps
 //! the reader's place by hand: a pin that holds the end, windowing that
 //! unmounts far messages and keeps their heights, scroll compensation when
 //! history comes above. nsh's List does each natively:
@@ -19,7 +19,7 @@
 
 use nsh_core::prelude::*;
 
-use crate::scroll::virtual_list;
+use crate::scroll::page_list;
 use crate::theme::{color, ease, motion};
 use crate::ui::button::{ButtonSize, ButtonVariant};
 use crate::ui::icon::{IconName, glyph_stroked};
@@ -98,7 +98,7 @@ pub fn message_scroller<K: std::hash::Hash, I: IntoIterator<Item = K>, R: IntoEl
         scroller_width,
     ));
     provide_context(crate::ui::code_chunks::ParentList(Some(handle.list)));
-    let list = virtual_list(count, row)
+    let list = page_list(count, row)
         .keys(keys)
         .element_ref(&handle.list)
         .initial_scroll_at_end()

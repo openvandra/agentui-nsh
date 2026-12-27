@@ -156,6 +156,36 @@ pub fn pb_safe_or(points: f32) -> impl Fn() -> Length + Copy + 'static {
     }
 }
 
+/// What the system keeps at an iPhone's left and right, in points: its status
+/// and buttons in a column on a foldable, the camera and the round corners of
+/// one on its side. Nothing on any other device, or on an iPhone upright.
+pub fn safe_sides() -> (f32, f32) {
+    if crate::platform::idiom() == nsh_core::element::Idiom::Phone
+        && os() == nsh_core::platform::Os::Ios
+    {
+        let safe = safe_area();
+        (safe.left.0.round(), safe.right.0.round())
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+/// The padding classes that keep the content of a panel at the screen's left,
+/// right or both clear of [`safe_sides`], `own` points further in; its
+/// background still reaches the edge. Empty where the system keeps nothing,
+/// so the panel's own padding stands.
+pub fn clear_sides(left: bool, right: bool, own: f32) -> String {
+    let (l, r) = safe_sides();
+    let mut out = String::new();
+    if left && l > 0.0 {
+        out.push_str(&format!(" pl-[{}px]", l + own));
+    }
+    if right && r > 0.0 {
+        out.push_str(&format!(" pr-[{}px]", r + own));
+    }
+    out
+}
+
 /// CSS's relative color `oklch(from <base> <l> calc(c * <chroma>) h)`
 /// (agentui's tinted bubble): the base's hue, the given lightness and its
 /// chroma scaled, in each appearance.

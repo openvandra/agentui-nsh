@@ -22,9 +22,12 @@ for (const wrap of [false, true])
       storage: { count: "500", wrap: String(wrap) },
     });
     await app.waitFor("id:code:scroll");
+    const body = wrap ? "id:code:chunks" : "id:code:code";
+    await app.waitFor(body);
     await app.scroll("id:code:scroll", 1000);
-    const before = app.layout("id:code:code")!.y;
+    const before = app.layout(body)!.y;
     await app.press("Append line");
+    await app.waitFor("id:code:chunks");
     expect(app.count("id:code:chunks")).toBe(1);
     const after = app.layout("id:code:chunks")!.y;
     expect(Math.abs(after - before)).toBeLessThan(1);
@@ -36,7 +39,9 @@ for (const count of [500, 501])
       height: 600,
       storage: { count: String(count), wrap: "true" },
     });
-    const row = app.layout(count === 500 ? "id:code:number-2" : "id:code:chunks:row-2")!;
+    // Wrapped code switches to virtual rows after the first 64 lines.
+    await app.waitFor("id:code:chunks:row-2");
+    const row = app.layout("id:code:chunks:row-2")!;
     expect(row.height).toBeGreaterThan(20);
     expect(app.layout("id:code:scroll")!.width).toBeLessThan(700);
   });
