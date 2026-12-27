@@ -2370,7 +2370,8 @@ fn holding_a_sidebar_row_on_touch_opens_its_menu() {
         app.wait_for_gone(rename, std::time::Duration::from_secs(5))
             .unwrap();
         assert!(app.screen().shows("nav:0:none"));
-        app.press(target).unwrap();
+        // A row's own view only holds: a tap on it lands on its button.
+        app.press("role:button[Fix retry test]").unwrap();
         app.settle();
         app.wait_for("text:nav:1:retry").unwrap();
         assert!(app.screen().shows("nav:1:retry"));
