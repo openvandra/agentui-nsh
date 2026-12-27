@@ -29,12 +29,12 @@ def git(*args):
 
 
 # A later commit can hide what an earlier one published. Check each incoming
-# message and added line too. Trailers carry the contributor's own address.
+# message and added line too. Only the address in a plain trailer is the contributor's own.
 def commits(base, tip):
-    span = f"{base}..{tip}" if base.strip("0") else f"{tip}^!"
+    span = f"{base}..{tip}" if base.strip("0") else tip
     for commit in git("rev-list", span).decode().split():
         message = git("show", "-s", "--format=%B", commit)
-        yield re.sub(rb"(?im)^(?:co-authored-by|signed-off-by):.*$", b"", message)
+        yield re.sub(rb"(?im)^((?:co-authored-by|signed-off-by): [^<>\n]*)<[^<>\s/\\@]+@[^<>\s/\\@]+>\r?$", rb"\1", message)
         patch = git("show", "-m", "--format=", "--unified=0", "--no-renames", "--no-ext-diff", "--no-color", commit)
         yield b"\n".join(line[1:] for line in patch.splitlines() if line.startswith(b"+"))
 

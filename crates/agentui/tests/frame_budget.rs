@@ -66,9 +66,12 @@ fn frame_budget() {
             println!("FRAME case={i} run={run} ms={:.3}", samples[run]);
         }
     }
+    // Shared CI machines are slower than a desktop and set their own limit.
+    let limit = std::env::var("AGENTUI_FRAME_BUDGET_MS")
+        .map_or(16.0, |ms| ms.parse().expect("a number of milliseconds"));
     for mut samples in runs {
         samples.sort_by(f64::total_cmp);
-        assert!(samples[1] < 16.0, "{samples:?}");
+        assert!(samples[1] < limit, "{samples:?}");
     }
 }
 

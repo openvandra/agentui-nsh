@@ -58,9 +58,16 @@ class Checks(unittest.TestCase):
         added = b"+++ b/file\n+" + private
         removed = b"+++ b/file\n-" + private
         self.assertEqual(found(b"two one", b"Remove", removed, b"Add", added), ["home directory"])
-        self.assertEqual(found(b"one", b"From " + private, b""), ["home directory"])
+        for message in (b"From " + private, b"Edit" + trailer + b" " + private, b"Signed-off-by: " + private):
+            self.assertIn("home directory", found(b"one", message, b""))
+        windows = b"C:" + b"\\Users" + b"\\sample"
+        self.assertIn("home directory", found(b"one", b"Signed-off-by: Lee <" + windows + b">", b""))
+        self.assertEqual(found(b"one", b"Signed-off-by: Lee 192." + b"168.1.2 <lee@" + b"sample.invalid>", b""), ["private IPv4"])
         with self.assertRaises(subprocess.CalledProcessError):
             found(subprocess.CalledProcessError(1, "git"))
+        with patch.object(subprocess, "check_output", return_value=b"") as git:
+            self.assertEqual(list(privacy["commits"]("0" * 40, "tip")), [])
+            git.assert_called_once_with(("git", "rev-list", "tip"))
 
 
 if __name__ == "__main__":

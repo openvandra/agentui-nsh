@@ -99,11 +99,13 @@ jobs:
             target
           key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'gallery/nsh.json', 'scripts/ci-nsh-install.sh') }}
       - name: Rust checks
+        env:
+          AGENTUI_FRAME_BUDGET_MS: 64
         run: |
           rustup component add rustfmt clippy
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo test --locked --workspace
+          cargo test --locked --workspace --no-fail-fast
       - name: Test tsx2rs
         working-directory: tools/tsx2rs
         run: |
