@@ -165,7 +165,7 @@ export interface FileApi {
    * component → the part's slot → its suffix. Port-only. */
   partIds?: Record<string, Record<string, string>>;
   /** Units an area has not lowered yet: component → its hooks (`useLayoutEffect`, `useEffect#2`),
-   * left out and reported (–11.5 name each and what it costs). */
+   * left out and reported. */
   defer?: Record<string, string[]>;
   /** Number props of another type than their name suggests (`level` from 0 to 1): prop → Rust type. */
   numbers?: Record<string, string>;
@@ -273,6 +273,8 @@ export interface Target {
   hookBinds?(hook: string): Record<string, string | null | Record<string, string>> | undefined;
   /** The components of a React file the target generates (default: every exported one). */
   only?(file: string): string[] | undefined;
+  /** Whether a file lays out the app's shell (generate.json `shell`): its idiom follows the window. */
+  shell?: (file: string) => boolean;
   /** Components generated but not registered for TSX (generate.json `unregistered`): their TSX face
    * would not hold yet. */
   unregistered?(file: string): string[];
@@ -329,7 +331,7 @@ export interface Target {
   libFields?(type: string): Record<string, string> | undefined;
   /** A value a file imports from a library (`zoomSteps` of `@/lib/zoom`), mapped by an area's lowering. */
   libName?(module: string, name: string): { code: string; type: string } | undefined;
-  /** A component's IR as the target wants it emitted (area rewrites:). */
+  /** A component's IR as the target wants it emitted (area rewrites). */
   rewriteComponent?(file: string, c: ComponentIR, ir?: FileIR): ComponentIR;
   /** An element an area writes for nsh by hand (a part agentui builds from DOM reads): its Rust,
    * or undefined. */
@@ -1627,8 +1629,7 @@ class ComponentEmitter {
         continue;
       }
       // A JSX prop placed in the component's own views is a Slot (porting-rust.md, Props).
-      // A list of nodes (`facts: readonly ReactNode[]`): their text, a node a value shows
-      //.
+      // A list of nodes (`facts: readonly ReactNode[]`): their text, a node a value shows.
       const num = this.t.api?.(this.file.file)?.numbers?.[p.name];
       const inner = num ?? p.type.rust.replace(/^Option<(.*)>$/, "$1").replace(/^AnyElement$/, "Slot").replace(/^Vec<AnyElement>$/, "Vec<SharedString>");
       // `number | OffsetFunction`: the number; a function value has no form here (reported).
@@ -1642,7 +1643,7 @@ class ComponentEmitter {
       if (p.role === "callback" && /Future<Output/.test(p.type.rust)) continue;
       // Any other callback prop is an event; whether the app gives it (`onBack && <ViewerBack/>`) a
       // flag, `has_back`, which a TSX face sets while the handler is given (porting-rust.md, "TSX
-      // faces";). Declared only where the body tests it.
+      // faces"). Declared only where the body tests it.
       if (p.role === "callback" && /^on[A-Z]/.test(p.name) && /^(Option<)?Callback<\((?:[^()]*|\w+<[^()]*>),?\), \(\)>>?$/.test(p.type.rust)) {
         const named = this.t.api?.(this.file.file)?.given?.[p.name];
         if (named) continue;
@@ -2602,6 +2603,15 @@ class ComponentEmitter {
       }
       const all = [...(when ? [when] : []), ...r.when];
       this.shimmers.push(all.length ? all.join(" && ") : "true");
+      return;
+    }
+    // `placeholder:text-x`: the ink of what an input shows while it is empty. As a style: the
+    // element's own `placeholder_color` takes one color, not light's and dark's.
+    const ph = tok.match(/^placeholder:(text-.+)$/);
+    const ink = ph && this.t.lowerToken(ph[1]);
+    if (ink?.call?.method === "text_color" && !when) {
+      const call = writeCall({ method: "placeholder_color", args: ink.call.args }, true, this.writer);
+      parts.push({ lowered: { token: tok, status: "typed", refine: [], conds: [], call: { method: "style_with", args: [{ k: "const", rust: `|s| s${call}` }] } } });
       return;
     }
     const l = this.t.lowerToken(tok);
@@ -3652,7 +3662,8 @@ class ComponentEmitter {
       // button inside it is the button's.
       if (a.name === "onClick" && /querySelector\("input"\)\?\.focus\(\)/.test(a.value ?? "")) {
         if (!this.prelude.some((l) => l.startsWith("let field_group "))) this.prelude.push("let field_group = crate::text_input::group();");
-        extra.push(".focusable(false)", ".on_press(move || { if let Some(g) = field_group { g.focus() } })");
+        // Not one element for its press, which on iOS hides its buttons from VoiceOver.
+        extra.push(".focusable(false)", ".accessible(false)", ".on_press(move || { if let Some(g) = field_group { g.focus() } })");
         // What it is to the group's classes: an add-on by its `align` (`has-[>[data-align=x]]`).
         const al = j.attrs.find((x) => x.name === "data-align" && x.value && /^\w+$/.test(x.value));
         const f = al && this.fields.find((x) => x.tsName === al.value);
@@ -5385,7 +5396,7 @@ class ComponentEmitter {
       `.accessibility_label(move || props.${label.field}.get().or_else(|| labelled.get()))`,
       `.input_test_id(props.${inputTid.field})`,
       `.offset(px(${off.toFixed(1)}))`,
-      popupCls ? `.popup_class(Some(SharedString::from(${this.classConst("POPUP_CLASS", "The popup's classes (agentui's ComboboxContent's).", popupCls)})))` : "",
+      popupCls ? `.popup_class(move || crate::popup::list_popup_class(${this.classConst("POPUP_CLASS", "The popup's classes (agentui's ComboboxContent's).", popupCls)}))` : "",
       listCls ? `.list_class(Some(SharedString::from(${JSON.stringify(listCls)})))` : "",
       indEnum && cb ? `.item_class(move || Some(SharedString::from(if props.indicator.get() == ${indEnum.name}::${cb} { ${itemBox} } else { ${itemCheck} })))` : `.item_class(Some(SharedString::from(${itemCheck})))`,
       groupCls ? `.group_class(Some(SharedString::from(${JSON.stringify(groupCls)})))` : "",
@@ -6138,7 +6149,7 @@ class ComponentEmitter {
       `.accessibility_label(move || props.${label.field}.get().or_else(|| labelled.get()))`,
       `.cover(Some(${content?.props.find((p) => p.name === "alignItemWithTrigger")?.default ?? "false"}))`,
       `.offset(px(${off.toFixed(1)}))`,
-      popupCls ? `.popup_class(Some(SharedString::from(${this.classConst("POPUP_CLASS", "The popup's classes (agentui's SelectContent's).", popupCls)})))` : "",
+      popupCls ? `.popup_class(move || crate::popup::list_popup_class(${this.classConst("POPUP_CLASS", "The popup's classes (agentui's SelectContent's).", popupCls)}))` : "",
       listCls ? `.list_class(Some(SharedString::from(${JSON.stringify(listCls)})))` : "",
       itemBase.length ? `.item_class(Some(SharedString::from(${this.idiomClass("ITEM_CLASS", "Each row's classes (agentui's SelectItem's).", itemBase, itemPhone)})))` : "",
       groupCls ? `.group_class(Some(SharedString::from(${JSON.stringify(groupCls)})))` : "",
@@ -7126,8 +7137,8 @@ class ComponentEmitter {
       }
       given.add(f.tsName);
       const method = rustIdent(snake(f.tsName));
-      // JSX given to a slot (`tools={onNew && <ViewerTool/>}`, `start={<>..</>}`;, "JSX
-      // given to a slot"): a node the other places, while its condition holds; to a component that
+      // JSX given to a slot (`tools={onNew && <ViewerTool/>}`, `start={<>..</>}`): a node the
+      // other places, while its condition holds; to a component that
       // takes no nodes, an unconditional element fills the slot.
       if (f.inner === "Slot" && a.jsx) {
         // Its condition reads the body's names as the body has them (a local `active` over a prop of that name).
@@ -9716,7 +9727,7 @@ export function emitFile(ir: FileIR, t: Target, only?: string[]): EmitResult {
   // The idiom's type where no arm names it any more (a component left out by `only`).
   if (uses.has("nsh_core::element::Idiom") && !/\bIdiom::/.test(bodies.join("\n") + [...moduleItems.values()].join("\n"))) uses.delete("nsh_core::element::Idiom");
   // The idiom JS sees (`crate::platform`): imported over the prelude's.
-  for (const f of ["idiom", "is_desktop"]) if (new RegExp(`(?<![\\w:])${f}\\(\\)`).test(text)) uses.add(`crate::platform::${f}`);
+  for (const f of ["idiom", "is_desktop"]) if (new RegExp(`(?<![\\w:])${f}\\(\\)`).test(text)) uses.add(f === "idiom" && t.shell?.(ir.file) ? "crate::platform::shell::idiom" : `crate::platform::${f}`);
   // The library's scroll view (`crate::scroll`: buttons act while the keyboard is up), over the prelude's.
   if (/(?<![\w:.])scroll\(\)/.test(text)) uses.add("crate::scroll::scroll");
   const header = t.header(ir, comps.map((c) => c.name).join(", "));

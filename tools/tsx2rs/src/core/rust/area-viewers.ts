@@ -281,7 +281,7 @@ function wrapRewrite(out: FileIR, frame: ComponentIR, path: ComponentIR) {
  * layout: the path's list lays out unshrunk while it may fold, and its width against the path's
  * (crate::viewers::path::Fold) folds it; a path wider again than it needed unfolds it, as
  * agentui's; another path starts unfolded. Its name wraps to a row of its own as agentui's
- * (wrapRewrite;, "The path's own row"). */
+ * (wrapRewrite). */
 /** ViewerPath's `foldable` read as the closure `Fold::wrapping` takes: a local closure's call
  * (`foldable()`) as the closure itself (clippy::redundant_closure), another read in a closure. */
 export function foldableArg(read: string): string {

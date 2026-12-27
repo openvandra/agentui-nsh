@@ -106,7 +106,7 @@ pub fn Select(props: SelectProps, cx: Scope<SelectEvent>) -> impl IntoElement {
         .accessibility_label(move || props.accessibility_label.get().or_else(|| labelled.get()))
         .cover(Some(false))
         .offset(px(4.0))
-        .popup_class(Some(SharedString::from(SELECT_POPUP_CLASS)))
+        .popup_class(move || crate::popup::list_popup_class(SELECT_POPUP_CLASS))
         .list_class(Some(SharedString::from("p-1")))
         .item_class(Some(SharedString::from(
             if matches!(idiom(), Idiom::Phone) {

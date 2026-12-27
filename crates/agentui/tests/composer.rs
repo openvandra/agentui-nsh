@@ -2248,3 +2248,156 @@ fn finder_and_mixed_file_pastes_each_emit_one_batch_in_both_modes() {
             .unwrap();
     }
 }
+
+#[test]
+fn desktop_toolbar_blank_press_focuses_editor_and_phone_one_line_uses_box_none() {
+    // Desktop (two-row): pressing the toolbar's blank area focuses the editor.
+    let mut app = start::<Chat>();
+    app.wait_for("id:composer:toolbar").unwrap();
+    app.press("id:composer:toolbar").unwrap();
+    app.press_key("o").unwrap();
+    app.press_key("k").unwrap();
+    app.wait_for("Draft: ok").unwrap();
+
+    // Phone (oneLine, empty & idle): toolbar uses BoxNone so touches pass
+    // through to the editor underneath, and switches back to Auto once in use.
+    #[component]
+    fn PhoneOneLine() -> impl IntoElement {
+        let value = signal(ComposerValue::new());
+        components::composer()
+            .one_line(Some(true))
+            .value(move || Some(value.get()))
+            .on_value_change(move |e: &components::ComposerEvent| {
+                if let components::ComposerEvent::ValueChange(v, _) = e {
+                    value.set(v.clone());
+                }
+            })
+            .child(components::composer_editor().placeholder(Some("Ask".into())))
+            .child(
+                components::composer_toolbar()
+                    .child(components::composer_spacer())
+                    .child(components::composer_submit()),
+            )
+    }
+
+    let root =
+        nsh_testing::windowed_root::<PhoneOneLine>().tokens(agentui::theme::snapshot_tokens());
+    let mut config = EngineConfig::new(root);
+    config.environment.idiom = Idiom::Phone;
+    config.environment.os = nsh_core::platform::Os::Ios;
+    config.viewport = Size::new(px(390.0), px(844.0));
+    let mut phone = Headless::start(config).unwrap();
+    let props_seen: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<nsh_core::NodeId, nsh_core::PointerEvents>>,
+    > = Default::default();
+    let seen = props_seen.clone();
+    phone.observe(move |_, batch| {
+        let mut seen = seen.lock().unwrap();
+        for item in &batch.items {
+            if let nsh_core::MountItem::ViewProps { id, props } = item {
+                seen.insert(*id, props.pointer_events);
+            }
+        }
+    });
+    phone.wait_for("id:composer:toolbar").unwrap();
+    phone.wait(std::time::Duration::from_millis(50)).unwrap();
+    let toolbar_id = phone.screen().id("id:composer:toolbar").unwrap();
+    assert_eq!(
+        props_seen.lock().unwrap().get(&toolbar_id).copied(),
+        Some(nsh_core::PointerEvents::BoxNone),
+        "empty idle oneLine toolbar must use BoxNone"
+    );
+    phone.type_text("id:composer:editor", "hi").unwrap();
+    phone.wait(std::time::Duration::from_millis(50)).unwrap();
+    assert_eq!(
+        props_seen.lock().unwrap().get(&toolbar_id).copied(),
+        Some(nsh_core::PointerEvents::Auto),
+        "expanded two-row toolbar must restore Auto"
+    );
+}
+
+#[test]
+fn hold_cover_hides_while_running_or_disabled_on_touch() {
+    #[component]
+    fn PhoneHoldStatus() -> impl IntoElement {
+        let status = signal(ComposerStatus::Ready);
+        let disabled = signal(false);
+        view()
+            .child(
+                nsh_base::button()
+                    .test_id("set-running")
+                    .on_press(move || status.set(ComposerStatus::Running))
+                    .child(text("Running")),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("set-stopping")
+                    .on_press(move || status.set(ComposerStatus::Stopping))
+                    .child(text("Stopping")),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("set-ready")
+                    .on_press(move || status.set(ComposerStatus::Ready))
+                    .child(text("Ready")),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("set-disabled")
+                    .on_press(move || disabled.set(true))
+                    .child(text("Disable")),
+            )
+            .child(
+                components::composer()
+                    .one_line(Some(true))
+                    .status(status)
+                    .disabled(disabled)
+                    .child(components::composer_editor().placeholder(Some("Ask".into())))
+                    .child(
+                        components::composer_toolbar()
+                            .child(components::composer_spacer())
+                            .child(
+                                components::composer_voice()
+                                    .hold_to_talk(true)
+                                    .keyboard_up(Some(false)),
+                            )
+                            .child(components::composer_submit()),
+                    ),
+            )
+    }
+
+    let root =
+        nsh_testing::windowed_root::<PhoneHoldStatus>().tokens(agentui::theme::snapshot_tokens());
+    let mut config = EngineConfig::new(root);
+    config.environment.idiom = Idiom::Phone;
+    config.environment.os = nsh_core::platform::Os::Ios;
+    config.viewport = Size::new(px(390.0), px(844.0));
+    let mut phone = Headless::start(config).unwrap();
+
+    let wait = std::time::Duration::from_secs(2);
+    phone.wait_for("id:composer:hold-editor").unwrap();
+    assert_eq!(phone.screen().matches("id:composer:hold-editor"), Ok(true));
+
+    // During a running turn or compaction, hold_cover must unmount so touches
+    // reach the underlying RichEditor directly instead of being swallowed.
+    phone.press("id:set-running").unwrap();
+    phone
+        .wait_until("hold-editor hides while running", wait, |s| {
+            s.matches("id:composer:hold-editor") == Ok(false)
+        })
+        .unwrap();
+
+    phone.press("id:set-stopping").unwrap();
+    phone.wait(std::time::Duration::from_millis(30)).unwrap();
+    assert_eq!(phone.screen().matches("id:composer:hold-editor"), Ok(false));
+
+    phone.press("id:set-ready").unwrap();
+    phone.wait_for("id:composer:hold-editor").unwrap();
+
+    phone.press("id:set-disabled").unwrap();
+    phone
+        .wait_until("hold-editor hides while disabled", wait, |s| {
+            s.matches("id:composer:hold-editor") == Ok(false)
+        })
+        .unwrap();
+}

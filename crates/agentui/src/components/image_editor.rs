@@ -1,5 +1,5 @@
-//! ImageEditor: agentui's `src/components/image-editor.tsx`, written by hand
-//!: an image to look at
+//! ImageEditor: agentui's `src/components/image-editor.tsx`, written by hand:
+//! an image to look at
 //! closely and to mark areas of. Fitted at first (a small one at its size),
 //! zoomed by a click (Alt+click out), Ctrl or Alt with the wheel, a pinch,
 //! its buttons or + − 0 1; moved by scrolling or dragging. With `has_mark`
@@ -27,7 +27,7 @@ use nsh_core::{
 };
 
 use super::viewer::{ViewerEditDocked, ViewerEditSlot, viewer_edit_label};
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     func::Func,
     node::Node,
@@ -1385,12 +1385,11 @@ pub fn ImageEditor(props: ImageEditorProps, cx: Scope<ImageEditorEvent>) -> impl
 
     // Zoomed to 300% and more, a raster image's pixels as blocks: its
     // bytes enlarged once per source without smoothing (crate::viewers::
-    // raster). Supports `data:` URIs synchronously, local file paths, and
+    // raster). Supports `data:` URIs, local file paths, and
     // remote `http(s)://` / `asset:/` addresses fetched asynchronously via
     // `nsh_core::prelude::fetch`.
     let pixelated = computed(move || scale.get() >= PIXELATED);
     let blocks = signal(None::<(SharedString, Option<ImageSrc>)>);
-    let fetching_blocks = stored(None::<SharedString>);
     effect(move || {
         if !pixelated.get() {
             return;
@@ -1403,36 +1402,47 @@ pub fn ImageEditor(props: ImageEditorProps, cx: Scope<ImageEditorEvent>) -> impl
         if already {
             return;
         }
-        if src.starts_with("data:") {
-            let made = nsh_core::image::decode_data_uri(&src)
-                .ok()
-                .and_then(|(_, bytes)| crate::viewers::raster::pixelated(&bytes, 8));
-            blocks.set(Some((src, made)));
-            return;
-        }
-        if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("asset:/") {
-            let inflight = fetching_blocks.with(|f| f.as_ref() == Some(&src));
-            if inflight {
+        let cancel = crate::window::Cancel::scoped();
+        spawn(async move {
+            let remote = src.starts_with("http://")
+                || src.starts_with("https://")
+                || src.starts_with("asset:/");
+            let bytes = if remote {
+                match fetch(src.as_str()).await {
+                    Ok(resp) if resp.ok() => Some(resp.body),
+                    _ => return,
+                }
+            } else {
+                None
+            };
+            if cancel.stopped() {
                 return;
             }
-            fetching_blocks.replace(Some(src.clone()));
-            let url = src.clone();
-            spawn(async move {
-                let made = match fetch(url.as_str()).await {
-                    Ok(resp) if resp.ok() => crate::viewers::raster::pixelated(&resp.body, 8),
-                    _ => None,
-                };
-                if props.src.with_untracked(|cur| *cur == url) {
-                    blocks.set(Some((url, made)));
+            let check = cancel.clone();
+            let input = src.clone();
+            let made = nsh_core::element::blocking(move || {
+                if check.stopped() {
+                    return None;
                 }
-            });
-            return;
-        }
-        let path = src.strip_prefix("file://").unwrap_or(&src);
-        let made = std::fs::read(path)
+                let bytes = match bytes {
+                    Some(bytes) => bytes,
+                    None if input.starts_with("data:") => {
+                        nsh_core::image::decode_data_uri(&input).ok()?.1
+                    }
+                    None => std::fs::read(input.strip_prefix("file://").unwrap_or(&input)).ok()?,
+                };
+                if check.stopped() {
+                    return None;
+                }
+                crate::viewers::raster::pixelated(&bytes, 8)
+            })
+            .await
             .ok()
-            .and_then(|bytes| crate::viewers::raster::pixelated(&bytes, 8));
-        blocks.set(Some((src, made)));
+            .flatten();
+            if !cancel.stopped() {
+                blocks.set(Some((src, made)));
+            }
+        });
     });
     let enlarged = move || -> Option<ImageSrc> {
         let src = props.src.get();
@@ -1830,7 +1840,7 @@ pub fn ImageEditor(props: ImageEditorProps, cx: Scope<ImageEditorEvent>) -> impl
                 move || super::media_viewer::checkerboard(room),
             ))
             .child(
-                scroll()
+                page_scroll()
                     .element_ref(&down)
                     .absolute()
                     .inset_0()
@@ -1838,7 +1848,7 @@ pub fn ImageEditor(props: ImageEditorProps, cx: Scope<ImageEditorEvent>) -> impl
                         scrolled.with(|o| o.1 = f64::from(e.offset.y.0))
                     })
                     .child(
-                        scroll()
+                        page_scroll()
                             .horizontal()
                             .element_ref(&across)
                             .on_scroll(move |e: &ScrollEvent| {
@@ -2117,6 +2127,20 @@ pub struct JsMarkedImages {
 }
 
 #[module]
+impl ImageEditor {
+    /// The JS face awaits the PNGs. Keep the CPU work off the event loop.
+    #[allow(non_snake_case)]
+    pub async fn markImages(
+        source: String,
+        marks: Vec<ImageMark>,
+        options: Option<JsMarkImagesOptions>,
+    ) -> Result<JsMarkedImages, String> {
+        nsh_core::element::blocking(move || Self::mark_images(source, marks, options))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+}
+
 impl ImageEditor {
     /// Renders annotated and mask PNGs from a `data:` URI image and `marks`
     /// using Rust's rasterizer (`crate::viewers::raster::mark_images`).

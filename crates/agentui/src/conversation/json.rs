@@ -96,6 +96,7 @@ impl Parser<'_> {
             }
             b'{' => {
                 self.at += 1;
+                let mut positions = std::collections::HashMap::<String, usize>::new();
                 let mut fields: Vec<(String, Json)> = Vec::new();
                 self.ws();
                 if self.eat(b'}').is_some() {
@@ -108,9 +109,11 @@ impl Parser<'_> {
                     self.eat(b':')?;
                     self.ws();
                     let value = self.value(depth + 1)?;
-                    match fields.iter_mut().find(|(k, _)| *k == key) {
-                        Some(field) => field.1 = value,
-                        None => fields.push((key, value)),
+                    if let Some(&index) = positions.get(&key) {
+                        fields[index].1 = value;
+                    } else {
+                        positions.insert(key.clone(), fields.len());
+                        fields.push((key, value));
                     }
                     self.ws();
                     if self.eat(b',').is_some() {

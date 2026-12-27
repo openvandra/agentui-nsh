@@ -1,6 +1,6 @@
 //! AgentRequest, its parts and AgentRequestReview: agentui's
-//! `src/components/agent-request.tsx`, written by hand (tools/tsx2rs
-//!, "AgentRequest"): the agent asks the reader (to allow a
+//! `src/components/agent-request.tsx`, written by hand: the agent asks the
+//! reader (to allow a
 //! tool call, a question), a card while it asks, a quiet row once decided
 //! or while it waits below. The TSX library's API: the title, description,
 //! icon and actions are props (its actions data, an action pressed an
@@ -68,7 +68,7 @@ use nsh_core::{
 };
 
 use crate::func::Func;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::style::PartTestId;
 use crate::theme::{color, number};
 use crate::ui::button::{ButtonSize, ButtonVariant};
@@ -1845,7 +1845,7 @@ pub fn AgentRequestReview(
                     })
                 })
                 .child(
-                    scroll()
+                    page_scroll()
                         .part_test_id(suffixed(props.test_id, "scroll"))
                         .min_w_0()
                         .style_with(move |s| s.max_h(px(height())))

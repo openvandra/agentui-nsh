@@ -14,8 +14,8 @@
 
 use nsh_core::{LineHeight, prelude::*};
 
-use super::copy_button::{CopyBridge, CopyButtonLabels, copy_button};
-use crate::scroll::scroll;
+use super::copy_button::{CopyBridge, CopyButtonLabels, CopyPayload, CopyProvider, copy_button};
+use crate::scroll::page_scroll;
 use crate::{
     theme::{color, number},
     ui::{
@@ -205,13 +205,17 @@ fn quote(cell: &str, separator: char) -> String {
 
 /// No value: empty, or a dash.
 fn blank(cell: Option<&SharedString>) -> bool {
-    cell.is_none_or(|c| matches!(c.trim(), "" | "—" | "-"))
+    cell.is_none_or(|c| c.len() <= 4096 && matches!(c.trim(), "" | "—" | "-"))
 }
 
 /// "1,204", "9", "-3.5", "12%" are numbers; "v2", "—" are not (agentui's
 /// `/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?%?$/i` on the trimmed text without
 /// commas).
 fn is_number(cell: &str) -> bool {
+    // Long values are displayed as paged text, irrespective of alignment.
+    if cell.len() > 4096 {
+        return false;
+    }
     let s = cell.trim().replace(',', "");
     let mut b = s.as_bytes();
     if let [b'+' | b'-', rest @ ..] = b {
@@ -376,6 +380,27 @@ fn save(text: &str, name: &str) {
     let _ = std::fs::write(path, text);
 }
 
+// A single cell (including a column name) can itself be a file. Keep its
+// source intact for export and only lay out a bounded piece of its text.
+fn cell_text(
+    value: impl Fn() -> SharedString + Copy + 'static,
+    number: impl Fn() -> bool + Copy + 'static,
+) -> AnyElement {
+    when(
+        move || crate::window::large(&value()),
+        move || {
+            let pages = crate::window::Pages::new(value);
+            view()
+                .min_w_0()
+                .max_w(px(320.0))
+                .child(pages.controls())
+                .child(text(move || pages.text.get()).selectable(true))
+        },
+    )
+    .otherwise(move || text(value).style_with(move |s| if number() { s.text_right() } else { s }))
+    .into_element()
+}
+
 /// agentui's `TablePreview`: a table to look at, copy and download, seen
 /// full screen on a press; it scrolls sideways where it is wider, its long
 /// cells wrapped.
@@ -417,11 +442,56 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
         )
     };
     let name = move || props.title.get().unwrap_or_else(size);
-    // A column of numbers ("1,204", "9%", "—" for none) is aligned to the
-    // end, its digits as wide as each other.
+    let row = signal(0usize);
+    let col = signal(0usize);
+    let rows = move || props.rows.with(Vec::len);
+    let cols = move || props.columns.with(Vec::len);
+    let range = |start: usize, n: usize, size: usize| {
+        let first = start.min(n.saturating_sub(1) / size * size);
+        first..(first + size).min(n)
+    };
+    let visible = move || range(row.get(), rows(), 20);
+    let columns = move || range(col.get(), cols(), 8);
+    let navigation = move || {
+        view()
+            .child(when(
+                move || rows() > 20,
+                move || {
+                    crate::window::controls(
+                        "table",
+                        move || visible().start > 0,
+                        move || visible().end < rows(),
+                        move || row.set(visible().start.saturating_sub(20)),
+                        move || row.set(visible().end),
+                        move || format!("{}–{} / {}", visible().start + 1, visible().end, rows()),
+                    )
+                },
+            ))
+            .child(when(
+                move || cols() > 8,
+                move || {
+                    crate::window::controls(
+                        "columns",
+                        move || columns().start > 0,
+                        move || columns().end < cols(),
+                        move || col.set(columns().start.saturating_sub(8)),
+                        move || col.set(columns().end),
+                        move || {
+                            format!(
+                                "Columns {}–{} / {}",
+                                columns().start + 1,
+                                columns().end,
+                                cols()
+                            )
+                        },
+                    )
+                },
+            ))
+    };
     let numeric = computed(move || {
         props.rows.with(|rows| {
-            (0..props.columns.with(Vec::len))
+            let rows = &rows[visible()];
+            columns()
                 .map(|c| {
                     rows.iter().any(|r| !blank(r.get(c)))
                         && rows
@@ -431,42 +501,72 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                 .collect::<Vec<bool>>()
         })
     });
-    let tsv = move || {
-        props
-            .columns
-            .with(|c| props.rows.with(|r| SharedString::from(table_to_tsv(c, r))))
+    // Only snapshot the data on a user request. Never serialize the table
+    // during layout or while checking the copy button's feedback.
+    let version = signal(0u64);
+    effect(move || {
+        props.columns.with(|_| ());
+        props.rows.with(|_| ());
+        version.set(version.get_untracked().wrapping_add(1));
+    });
+    let tsv = move || -> CopyProvider {
+        crate::func::Func(std::rc::Rc::new(move || {
+            let c = props.columns.get_untracked();
+            let r = props.rows.get_untracked();
+            Box::pin(async move {
+                let text = nsh_core::element::blocking(move || table_to_tsv(&c, &r))
+                    .await
+                    .map_err(|_| ())?;
+                Ok(CopyPayload {
+                    text: text.into(),
+                    ..Default::default()
+                })
+            })
+        }))
     };
+    let alive = stored(crate::window::Cancel::scoped());
     let download = move |markdown: bool| {
         let (extension, kind, format) = if markdown {
             (".md", "text/markdown", "markdown")
         } else {
             (".csv", "text/csv", "csv")
         };
-        let text = props.columns.with_untracked(|c| {
-            props.rows.with_untracked(|r| {
-                if markdown {
-                    table_to_markdown(c, r)
+        let c = props.columns.get_untracked();
+        let r = props.rows.get_untracked();
+        let name: SharedString = format!("{}{extension}", props.file_name.get_untracked()).into();
+        let delegate = props.has_download.get_untracked();
+        let cancel = alive.get();
+        spawn(async move {
+            let Ok(file) = nsh_core::element::blocking(move || {
+                let text = if markdown {
+                    table_to_markdown(&c, &r)
                 } else {
-                    table_to_csv(c, r)
+                    table_to_csv(&c, &r)
+                };
+                if !delegate {
+                    save(&text, &name);
+                }
+                TablePreviewFile {
+                    name,
+                    text: text.into(),
+                    r#type: kind.into(),
                 }
             })
+            .await
+            else {
+                return;
+            };
+            if delegate && !cancel.stopped() {
+                cx.emit(TablePreviewEvent::Download(file, format.into()));
+            }
         });
-        let file = TablePreviewFile {
-            name: format!("{}{extension}", props.file_name.get_untracked()).into(),
-            text: text.into(),
-            r#type: kind.into(),
-        };
-        if props.has_download.get_untracked() {
-            cx.emit(TablePreviewEvent::Download(file, format.into()));
-        } else {
-            save(&file.text, &file.name);
-        }
     };
     // The buttons, in the header and in full screen's.
     let actions = move |in_full: bool| {
         [
             copy_button()
-                .value(tsv)
+                .value_version(version)
+                .copy_provider(Some(tsv()))
                 .labels(move || {
                     let l = labels();
                     CopyButtonLabels {
@@ -507,23 +607,30 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                 .when(full, |r| r.test_id("table-full-heading"))
                 .style_with(move |s| if full { s.bg(color::popover()) } else { s })
                 .child(each(
-                    move || (0..props.columns.with(Vec::len)).collect::<Vec<usize>>(),
+                    move || columns().collect::<Vec<usize>>(),
                     |c: &usize| *c,
                     move |c, _| {
                         let c = c.get_untracked();
                         table_head()
                             .style_with(move |s| {
-                                if numeric.with(|n| n.get(c).copied().unwrap_or(false)) {
+                                if numeric.with(|n| {
+                                    n.get(c.wrapping_sub(columns().start))
+                                        .copied()
+                                        .unwrap_or(false)
+                                }) {
                                     s.text_right()
                                 } else {
                                     s
                                 }
                             })
-                            .child(text(move || {
-                                props
-                                    .columns
-                                    .with(|cs| cs.get(c).cloned().unwrap_or_default())
-                            }))
+                            .child(cell_text(
+                                move || {
+                                    props
+                                        .columns
+                                        .with(|cs| cs.get(c).cloned().unwrap_or_default())
+                                },
+                                || false,
+                            ))
                     },
                 )),
         )
@@ -543,7 +650,7 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
             )
             .otherwise(move || {
                 each(
-                    move || (0..props.rows.with(Vec::len)).collect::<Vec<usize>>(),
+                    move || visible().collect::<Vec<usize>>(),
                     |r: &usize| *r,
                     move |at, _| {
                         let at = at.get_untracked();
@@ -558,7 +665,7 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                         table_row()
                             .when_some(id, |r, id| r.test_id(&id))
                             .child(each(
-                                move || (0..props.columns.with(Vec::len)).collect::<Vec<usize>>(),
+                                move || columns().collect::<Vec<usize>>(),
                                 |c: &usize| *c,
                                 move |c, _| {
                                     let c = c.get_untracked();
@@ -571,7 +678,11 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                                         })
                                     };
                                     let number = move || {
-                                        numeric.with(|n| n.get(c).copied().unwrap_or(false))
+                                        numeric.with(|n| {
+                                            n.get(c.wrapping_sub(columns().start))
+                                                .copied()
+                                                .unwrap_or(false)
+                                        })
                                     };
                                     table_cell().justify_start().child(
                                         // Long text wraps, not one line as wide as it is.
@@ -598,15 +709,7 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                                                             },
                                                         )
                                                         .into_element(),
-                                                    None => text(value)
-                                                        .style_with(move |s| {
-                                                            if number() {
-                                                                s.text_right()
-                                                            } else {
-                                                                s
-                                                            }
-                                                        })
-                                                        .into_element(),
+                                                    None => cell_text(value, number),
                                                 }
                                             })),
                                     )
@@ -671,9 +774,10 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                             ),
                         ),
                 )
+                .child(navigation())
                 .child(
                     // It scrolls, not the table: a region the keyboard reaches.
-                    scroll()
+                    page_scroll()
                         .horizontal()
                         .role(AccessibilityRole::Region)
                         .optional_label(move || Some(name()))
@@ -719,12 +823,17 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                                 .child(actions(true)),
                         ),
                 )
+                .child(navigation())
                 .child(
                     // Sideways the whole table; down its body, under its header.
-                    scroll().horizontal().mx(px(-8.0)).min_h_0().flex_1().child(
-                        when(empty, nothing).otherwise(move || {
+                    page_scroll()
+                        .horizontal()
+                        .mx(px(-8.0))
+                        .min_h_0()
+                        .flex_1()
+                        .child(when(empty, nothing).otherwise(move || {
                             table().h_full().child(head(true)).child(
-                                scroll()
+                                page_scroll()
                                     .role(AccessibilityRole::Region)
                                     .optional_label(move || Some(size()))
                                     .element_ref(&scroller)
@@ -740,8 +849,7 @@ pub fn TablePreview(props: TablePreviewProps, cx: Scope<TablePreviewEvent>) -> i
                                     })
                                     .child(body(true)),
                             )
-                        }),
-                    ),
+                        })),
                 ),
         )
 }

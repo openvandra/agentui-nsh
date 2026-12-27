@@ -1,6 +1,6 @@
 //! ConversationDetails and its parts: agentui's
-//! `src/components/conversation-details.tsx`, written by hand (tools/tsx2rs
-//!, "The turn's family by hand"): a conversation's details
+//! `src/components/conversation-details.tsx`, written by hand: a
+//! conversation's details
 //! (its project, its work, its files), in a popover from the header's
 //! button, or pinned beside the conversation.
 // tsx2rs-override: src/components/conversation-details.tsx#ConversationDetails
@@ -20,7 +20,7 @@ use nsh_core::{LineHeight, prelude::*};
 
 use crate::components::status_mark::{StatusMarkTone, status_mark};
 use crate::popup::PopupParts;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::theme::{color, number};
 use crate::ui::button::{ButtonSize, ButtonVariant, button};
 use crate::ui::icon::{IconName, IconTone, glyph_stroked};
@@ -169,7 +169,8 @@ pub fn ConversationDetails(
                         popup,
                         move |_| Some(title()),
                         Prop::new(None),
-                        scroll().child(view().flex_shrink_0().child(props.details.place(|e| e))),
+                        page_scroll()
+                            .child(view().flex_shrink_0().child(props.details.place(|e| e))),
                     );
                 }
                 crate::popup::positioner(
@@ -182,7 +183,7 @@ pub fn ConversationDetails(
                             .offset(|| px(4.0))
                             .z_index(50)
                             .child(
-                                scroll()
+                                page_scroll()
                                     .popup_dialog()
                                     .optional_label(move || Some(title()))
                                     .z_index(50)
@@ -217,7 +218,7 @@ pub fn ConversationDetails(
                 .child(when(
                     move || pinned.get() && open.get(),
                     move || {
-                        scroll()
+                        page_scroll()
                             .role(AccessibilityRole::Region)
                             .optional_label(move || Some(title()))
                             .w_48()

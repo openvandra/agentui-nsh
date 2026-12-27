@@ -2310,11 +2310,32 @@ fn MenuSidebar() -> impl IntoElement {
 
 #[component]
 fn TouchMenuSidebar() -> impl IntoElement {
-    ui::sidebar_provider().child(sidebar_with_actions().collapsible(SidebarCollapsible::None))
+    let nav_count = signal(0usize);
+    let last_target = signal(SharedString::from("none"));
+    view()
+        .size_full()
+        .child(
+            ui::sidebar_provider().child(
+                sidebar_with_actions()
+                    .collapsible(SidebarCollapsible::None)
+                    .on_select(move |t: &AppTarget| {
+                        nav_count.update(|n| *n += 1);
+                        last_target.set(
+                            t.conversation
+                                .clone()
+                                .or(t.project.clone())
+                                .or(t.group.clone())
+                                .unwrap_or_else(|| "loose".into()),
+                        );
+                    }),
+            ),
+        )
+        .child(text(move || {
+            format!("nav:{}:{}", nav_count.get(), last_target.get())
+        }))
 }
 
-#[test]
-fn holding_a_sidebar_row_on_touch_leaves_its_menu_closed() {
+fn start_touch_menu_sidebar() -> Headless {
     let root =
         nsh_testing::windowed_root::<TouchMenuSidebar>().tokens(agentui::theme::snapshot_tokens());
     let mut config = EngineConfig::new(root);
@@ -2323,17 +2344,38 @@ fn holding_a_sidebar_row_on_touch_leaves_its_menu_closed() {
     config.viewport = Size::new(px(390.0), px(844.0));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("role:button[Fix retry test]").unwrap();
-    app.long_press("role:button[Fix retry test]").unwrap();
-    app.settle();
-    assert_eq!(
-        app.screen()
-            .count("role:menuitem[Rename Fix retry test]")
-            .unwrap(),
-        0
-    );
-    app.press("role:button[More for Fix retry test]").unwrap();
-    app.wait_for("role:menuitem[Rename Fix retry test]")
-        .unwrap();
+    app
+}
+
+#[test]
+fn holding_a_sidebar_row_on_touch_opens_its_menu() {
+    for target in [
+        "role:button[Fix retry test]",
+        "id:sidebar-title:retry",
+        "id:sidebar-row:retry",
+    ] {
+        let mut app = start_touch_menu_sidebar();
+        let rename = "role:menuitem[Rename Fix retry test]";
+        let more = "role:button[More for Fix retry test]";
+        assert_eq!(app.screen().count(rename).unwrap(), 0);
+        assert_eq!(app.screen().count(more).unwrap(), 0);
+        assert!(app.screen().shows("nav:0:none"));
+        app.long_press(target).unwrap();
+        app.settle();
+        app.wait_for(rename).unwrap();
+        assert_eq!(app.screen().count(rename).unwrap(), 1);
+        app.wait_for("id:sidebar-menu-title:retry").unwrap();
+        assert!(app.screen().shows("nav:0:none"));
+        app.press_key("escape").unwrap();
+        app.wait_for_gone(rename, std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(app.screen().shows("nav:0:none"));
+        app.press(target).unwrap();
+        app.settle();
+        app.wait_for("nav:1:retry").unwrap();
+        assert!(app.screen().shows("nav:1:retry"));
+        assert_eq!(app.screen().count(rename).unwrap(), 0);
+    }
 }
 
 #[test]
@@ -4989,4 +5031,403 @@ fn status_mark_and_skeletons_expose_part_test_ids() {
         1
     );
     assert_eq!(skel.screen().count("id:lines:line:0").unwrap(), 1);
+}
+
+#[component]
+fn TreeLinesApp() -> impl IntoElement {
+    let show = signal(false);
+    let conv =
+        |id: &'static str, title: &'static str, children: Vec<AppConversation>| AppConversation {
+            id: SharedString::from(id),
+            title: SharedString::from(title),
+            icon: Some(ui::IconName::Folder01),
+            children,
+            ..Default::default()
+        };
+    let projects = vec![AppSidebarProject {
+        id: "acme".into(),
+        path: "~/code/acme-web".into(),
+        conversations: vec![
+            conv(
+                "parent",
+                "Release pipeline",
+                vec![
+                    conv(
+                        "mid-1",
+                        "Stage one build checks",
+                        vec![
+                            conv(
+                                "mid-1-a",
+                                "Sub-task matrix",
+                                vec![
+                                    conv("deep-1", "Unit checks", vec![]),
+                                    conv("deep-2", "Integration checks", vec![]),
+                                ],
+                            ),
+                            conv("mid-1-b", "Artifact archive", vec![]),
+                        ],
+                    ),
+                    conv(
+                        "collapsed-parent",
+                        "Archived sub-checks",
+                        vec![conv("hidden-child", "Hidden item", vec![])],
+                    ),
+                    conv("last", "Final summary", vec![]),
+                ],
+            ),
+            conv(
+                "sel-parent",
+                "Selected parent thread",
+                vec![
+                    conv("sel-child-1", "Follow-up task", vec![]),
+                    conv("sel-child-2", "Cleanup task", vec![]),
+                ],
+            ),
+            conv("leaf", "Standalone note", vec![]),
+        ],
+        ..Default::default()
+    }];
+    view().size_full().child(
+        when(
+            move || !show.get(),
+            move || {
+                nsh_base::button()
+                    .test_id("mount-tree")
+                    .on_press(move || show.set(true))
+                    .child("Mount")
+            },
+        )
+        .otherwise(move || {
+            let projects = projects.clone();
+            components::fold_provider()
+                .default_value(components::FoldChoices(vec![(
+                    "collapsed-parent:children".into(),
+                    false,
+                )]))
+                .child(
+                    components::agent_app()
+                        .default_sidebar_width(320.0)
+                        .sidebar(move |_: &components::SidebarAt| {
+                            components::agent_app_sidebar()
+                                .layout(AgentAppSidebarLayout::Tree)
+                                .default_projects_open(true)
+                                .shown(f64::INFINITY)
+                                .projects(Some(projects.clone().into()))
+                                .current(Some(AppCurrent {
+                                    conversation: Some("sel-parent".into()),
+                                    ..Default::default()
+                                }))
+                        })
+                        .child(
+                            components::agent_app_header()
+                                .title(Some(SharedString::from("Acme Workspace"))),
+                        )
+                        .child(view().test_id("main-pane").flex_1()),
+                )
+        }),
+    )
+}
+
+#[test]
+fn sidebar_tree_lines_paint_once_and_join_across_rows() {
+    #[derive(Debug, Clone, Copy)]
+    struct Seg {
+        node: nsh_core::NodeId,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+    }
+
+    let configs = [
+        (
+            "phone-2.625-dark",
+            nsh_core::platform::Idiom::Phone,
+            nsh_core::platform::Os::Ios,
+            466.0f32,
+            960.0f32,
+            2.625f32,
+            true,
+            44.0f32,
+            22.0f32,
+        ),
+        (
+            "pad-2.625-dark",
+            nsh_core::platform::Idiom::Pad,
+            nsh_core::platform::Os::Ios,
+            951.0f32,
+            960.0f32,
+            2.625f32,
+            true,
+            44.0f32,
+            22.0f32,
+        ),
+        (
+            "phone-3.0-dark",
+            nsh_core::platform::Idiom::Phone,
+            nsh_core::platform::Os::Ios,
+            466.0f32,
+            960.0f32,
+            3.0f32,
+            true,
+            44.0f32,
+            22.0f32,
+        ),
+        (
+            "desktop-2.0-dark",
+            nsh_core::platform::Idiom::Desktop,
+            nsh_core::platform::Os::MacOs,
+            1024.0f32,
+            960.0f32,
+            2.0f32,
+            true,
+            32.0f32,
+            16.0f32,
+        ),
+        (
+            "desktop-1.0-light",
+            nsh_core::platform::Idiom::Desktop,
+            nsh_core::platform::Os::MacOs,
+            1024.0f32,
+            960.0f32,
+            1.0f32,
+            false,
+            32.0f32,
+            16.0f32,
+        ),
+    ];
+
+    for (tag, idiom, os, width, height, ratio, dark, expected_row_h, expected_elbow_h) in configs {
+        let root =
+            nsh_testing::windowed_root::<TreeLinesApp>().tokens(agentui::theme::snapshot_tokens());
+        let mut config = EngineConfig::new(root);
+        config.environment.idiom = idiom;
+        config.environment.os = os;
+        config.environment.pixel_ratio = ratio;
+        config.environment.color_scheme = if dark {
+            nsh_core::platform::ColorScheme::Dark
+        } else {
+            nsh_core::platform::ColorScheme::Light
+        };
+        config.viewport = Size::new(px(width), px(height));
+        let mut app = Headless::start(config).expect("the engine starts");
+
+        let styles: std::sync::Arc<
+            std::sync::Mutex<std::collections::HashMap<nsh_core::NodeId, nsh_core::ViewStyle>>,
+        > = Default::default();
+        let styles_cb = styles.clone();
+        app.observe(move |_, batch| {
+            let mut map = styles_cb.lock().unwrap();
+            for item in &batch.items {
+                match item {
+                    nsh_core::MountItem::ViewStyle { id, style } => {
+                        map.insert(*id, (**style).clone());
+                    }
+                    nsh_core::MountItem::Delete { id } => {
+                        map.remove(id);
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        app.wait_for("id:mount-tree").unwrap();
+        app.press("id:mount-tree").unwrap();
+        app.settle();
+        if app.screen().count("id:sidebar-row:leaf").unwrap() == 0 {
+            app.press("role:button[Toggle Sidebar]").unwrap();
+            app.settle();
+        }
+        app.wait_for("id:sidebar-row:leaf").unwrap();
+        app.settle();
+
+        let row_h = bounds_of(&app, "id:sidebar-row:mid-1").size.height.0;
+        assert!(
+            (row_h - expected_row_h).abs() < 0.5,
+            "{tag}: expected row height {expected_row_h}, got {row_h}"
+        );
+
+        let last_branch_id = app.screen().id("id:sidebar-branch:last").unwrap();
+        let styles_guard = styles.lock().unwrap();
+        let tree_color = styles_guard
+            .get(&last_branch_id)
+            .expect("sidebar-branch:last style recorded")
+            .borders
+            .colors[3];
+        assert!(
+            !tree_color.is_transparent(),
+            "{tag}: sidebar-tree color must be visible"
+        );
+
+        let mut segs: Vec<Seg> = Vec::new();
+        for node in app.screen().layout_nodes() {
+            if node.hidden || node.bounds.size.width.0 <= 0.0 || node.bounds.size.height.0 <= 0.0 {
+                continue;
+            }
+            let Some(st) = styles_guard.get(&node.id) else {
+                continue;
+            };
+            let x0 = node.bounds.origin.x.0;
+            let y0 = node.bounds.origin.y.0;
+            let x1 = x0 + node.bounds.size.width.0;
+            let y1 = y0 + node.bounds.size.height.0;
+            if st.background_color == tree_color {
+                segs.push(Seg {
+                    node: node.id,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                });
+            }
+            let wl = st.borders.widths.left.0;
+            let wb = st.borders.widths.bottom.0;
+            let has_l = wl > 0.0 && st.borders.colors[3] == tree_color;
+            let has_b = wb > 0.0 && st.borders.colors[2] == tree_color;
+            if has_l {
+                segs.push(Seg {
+                    node: node.id,
+                    x0,
+                    y0,
+                    x1: x0 + wl,
+                    y1,
+                });
+            }
+            if has_b {
+                let bx0 = if has_l { x0 + wl } else { x0 };
+                segs.push(Seg {
+                    node: node.id,
+                    x0: bx0,
+                    y0: y1 - wb,
+                    x1,
+                    y1,
+                });
+            }
+        }
+        assert!(
+            !segs.is_empty(),
+            "{tag}: expected painted tree line segments"
+        );
+
+        // 1. Same position is painted at most once across distinct views (no alpha doubling).
+        for i in 0..segs.len() {
+            for j in (i + 1)..segs.len() {
+                if segs[i].node == segs[j].node {
+                    continue;
+                }
+                let ix = segs[i].x1.min(segs[j].x1) - segs[i].x0.max(segs[j].x0);
+                let iy = segs[i].y1.min(segs[j].y1) - segs[i].y0.max(segs[j].y0);
+                assert!(
+                    ix <= 1e-3 || iy <= 1e-3,
+                    "{tag}: tree line segments overlap by ({ix:.3}x{iy:.3}): {:?} vs {:?}",
+                    segs[i],
+                    segs[j]
+                );
+            }
+        }
+
+        // 2. Every vertical segment has physical-pixel-aligned 1.5pt stroke width.
+        let expected_px = (1.5 * ratio).round().max(1.0);
+        let expected_w = expected_px / ratio;
+        for seg in segs.iter().filter(|s| (s.y1 - s.y0) > (s.x1 - s.x0) + 0.5) {
+            let w = seg.x1 - seg.x0;
+            assert!(
+                (w - expected_w).abs() < 1e-2 && (w * ratio - expected_px).abs() < 1e-2,
+                "{tag}: vertical stroke width {w} ({}px) != expected {expected_w} ({expected_px}px) for {seg:?}",
+                w * ratio
+            );
+        }
+
+        // 3. Adjacent rows connect continuously from parent stem to last child elbow.
+        let check_column = |parent_id: &str, last_id: &str| {
+            let parent_row = bounds_of(&app, &format!("id:sidebar-row:{parent_id}"));
+            let parent_icon = bounds_of(&app, &format!("id:sidebar-icon:{parent_id}"));
+            let last_row = bounds_of(&app, &format!("id:sidebar-row:{last_id}"));
+            let col_x = parent_icon.origin.x.0 + parent_icon.size.width.0 / 2.0;
+            let mut col: Vec<Seg> = segs
+                .iter()
+                .copied()
+                .filter(|s| {
+                    (s.y1 - s.y0) > (s.x1 - s.x0) + 0.5
+                        && (s.x0 - col_x).abs() < 0.5
+                        && s.y1 > parent_row.origin.y.0 + 0.05
+                        && s.y0 < last_row.origin.y.0 + last_row.size.height.0 - 0.05
+                })
+                .collect();
+            col.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+            assert!(
+                col.len() >= 2,
+                "{tag}: expected parent stem + child segments under {parent_id}, found {col:?}"
+            );
+            let parent_bottom = parent_row.origin.y.0 + parent_row.size.height.0;
+            let icon_bottom = parent_icon.origin.y.0 + parent_icon.size.height.0;
+            assert!(
+                col[0].y0 >= icon_bottom - 1e-3 && col[0].y0 < parent_bottom - 1.0,
+                "{tag}: expanded parent {parent_id} missing stem below icon ({icon_bottom}..{parent_bottom}), first seg={:?}",
+                col[0]
+            );
+            for pair in col.windows(2) {
+                let gap = pair[1].y0 - pair[0].y1;
+                assert!(
+                    gap.abs() < 1e-2,
+                    "{tag}: vertical seam gap/overlap {gap:.4} under {parent_id} between {:?} and {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            let expected_end = last_row.origin.y.0 + expected_elbow_h;
+            let actual_end = col.last().unwrap().y1;
+            assert!(
+                (actual_end - expected_end).abs() < 0.5,
+                "{tag}: column under {parent_id} ended at {actual_end}, expected {expected_end}"
+            );
+        };
+        check_column("parent", "last");
+        check_column("mid-1", "mid-1-b");
+        check_column("mid-1-a", "deep-2");
+        check_column("sel-parent", "sel-child-2");
+
+        // 4. Horizontal stub on a middle branch starts flush at the vertical rail's right edge.
+        let mid_row = bounds_of(&app, "id:sidebar-row:mid-1");
+        let mid_stub = bounds_of(&app, "id:sidebar-branch:mid-1");
+        let parent_icon = bounds_of(&app, "id:sidebar-icon:parent");
+        let col_x = parent_icon.origin.x.0 + parent_icon.size.width.0 / 2.0;
+        let mid_rail = segs
+            .iter()
+            .copied()
+            .find(|s| {
+                (s.y1 - s.y0) > (s.x1 - s.x0) + 0.5
+                    && (s.x0 - col_x).abs() < 0.5
+                    && s.y0 >= mid_row.origin.y.0 - 1e-2
+                    && s.y1 <= mid_row.origin.y.0 + mid_row.size.height.0 + 1e-2
+            })
+            .expect("mid-1 vertical rail segment");
+        assert!(
+            (mid_stub.origin.x.0 - mid_rail.x1).abs() < 1e-2
+                && (mid_stub.origin.x.0 + mid_stub.size.width.0 - (mid_rail.x0 + 8.0)).abs() < 0.5
+                && (mid_stub.size.height.0 - expected_w).abs() < 1e-2,
+            "{tag}: mid-1 stub misaligned: rail={mid_rail:?}, stub={mid_stub:?}, col_x={col_x}, expected_w={expected_w}"
+        );
+
+        // 5. Collapsed parent and leaf draw no downward stem under their icon.
+        for no_stem_id in ["collapsed-parent", "leaf"] {
+            let row = bounds_of(&app, &format!("id:sidebar-row:{no_stem_id}"));
+            let icon = bounds_of(&app, &format!("id:sidebar-icon:{no_stem_id}"));
+            let col_x = icon.origin.x.0 + icon.size.width.0 / 2.0;
+            let stems: Vec<Seg> = segs
+                .iter()
+                .copied()
+                .filter(|s| {
+                    (s.y1 - s.y0) > (s.x1 - s.x0) + 0.5
+                        && (s.x0 - col_x).abs() < 0.5
+                        && s.y0 >= row.origin.y.0 - 1e-2
+                        && s.y1 <= row.origin.y.0 + row.size.height.0 + 1e-2
+                })
+                .collect();
+            assert!(
+                stems.is_empty(),
+                "{tag}: {no_stem_id} must not draw a downward stem, found {stems:?}"
+            );
+        }
+    }
 }

@@ -1,5 +1,5 @@
-//! MediaViewer: agentui's `src/components/media-viewer.tsx`, written by hand
-//!: an image, a video
+//! MediaViewer: agentui's `src/components/media-viewer.tsx`, written by hand:
+//! an image, a video
 //! or a recording in a viewer's frame, by its `kind`. The playback is
 //! `crate::viewers::media` (part 1); this module is agentui's `ImageView`
 //! (fitted or zoomed, its versions, compared with the original, copied,
@@ -33,7 +33,7 @@ use super::{
         viewer_zoom,
     },
 };
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     func::Func,
     node::{Node, Nodes},
@@ -895,7 +895,7 @@ fn versions_strip(
             }
         });
     });
-    scroll()
+    page_scroll()
         .horizontal()
         .test_id("media-viewer-versions")
         .role(AccessibilityRole::Radiogroup)
@@ -1733,7 +1733,7 @@ fn image_view(
                 })
                 .child(when(checkered, move || checkerboard(room)))
                 .child(
-                    scroll()
+                    page_scroll()
                         .element_ref(&down)
                         .absolute()
                         .inset_0()
@@ -1741,7 +1741,7 @@ fn image_view(
                             offset.with(|o| o.1 = f64::from(e.offset.y.0))
                         })
                         .child(
-                            scroll()
+                            page_scroll()
                                 .horizontal()
                                 .element_ref(&across)
                                 .on_scroll(move |e: &ScrollEvent| {

@@ -1,6 +1,6 @@
 //! ProjectPicker, ProjectName, ComposerContextButton, ComposerContext:
-//! agentui's `src/components/agent-app/project-picker.tsx`, written by hand
-//!. agentui composes base-ui's
+//! agentui's `src/components/agent-app/project-picker.tsx`, written by hand.
+//! agentui composes base-ui's
 //! Combobox parts (a trigger button, a popup holding a search input and a
 //! list of render functions); here the popup is crate::ui::popover's held
 //! Popover and the search and list are nsh-base's `Command` (a search field

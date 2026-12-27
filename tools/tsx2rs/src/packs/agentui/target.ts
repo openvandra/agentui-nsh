@@ -79,6 +79,7 @@ export function agentuiTarget(rev: string, theme = join(repoRoot, "theme.json"))
       if (nm) return shadcn.elements[`@base-ui/react/popover#Popover.${nm[1]}`] as ElementRule | undefined;
       return rule;
     },
+    shell: (file) => generate.shell.includes(file),
     stateVariant: (v) => (own.stateVariants?.[v] ?? shadcn.stateVariants[v]) as StateVariant | undefined,
     writer: (uses): ValueWriter => (
       (tUses = uses),

@@ -37,6 +37,7 @@ test("Base64 folds both inline code and prose without expanding the lane", async
   using app = await start();
   await app.press("role:button[base64]");
   const preview = "text:" + "YWJjZGVm".repeat(64) + "…";
+  await app.waitUntil(() => app.count(preview) === 2);
   expect(app.spanStyle(preview + " >> nth=0").fontSize).toBe(13);
   expect(app.spanStyle(preview + " >> nth=1").fontSize).toBe(16);
   const names = JSON.stringify(app.accessibility());
@@ -59,6 +60,7 @@ test("Streamed bounds every eight KiB chunk through 128 KiB", async () => {
 test("InALink truncates only the visible address without disclosure controls", async () => {
   using app = await start();
   await app.press("role:button[link]");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("See ")));
   const visible = app.texts().find((t) => t.startsWith("See "))!;
   expect(visible.length).toBeLessThan(600);
   await boundedLayout(app);

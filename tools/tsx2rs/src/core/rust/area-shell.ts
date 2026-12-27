@@ -1,5 +1,5 @@
-// App shell, navigation, and pages: rewrites of a component's IR before it is emitted
-//. Called through the Target (`Target.rewrite`), so the generic emitter keeps no
+// App shell, navigation, and pages: rewrites of a component's IR before it is emitted.
+// Called through the Target (`Target.rewrite`), so the generic emitter keeps no
 // area code. Each rewrite is plain IR in, IR out.
 import type { AttrIR, ClassIR, ComponentIR, FileIR, HookUseIR, JsxIR } from "../ir.ts";
 import type { Attach } from "./dom.ts";

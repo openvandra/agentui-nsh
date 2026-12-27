@@ -31,7 +31,7 @@ use nsh_core::{
     RevealOptions, ScrollAlignment, element::Idiom, keymap::When, prelude::*,
 };
 
-use crate::scroll::{scroll, virtual_list};
+use crate::scroll::{page_list, page_scroll};
 use crate::{
     components::{
         viewer::{
@@ -1882,7 +1882,11 @@ pub fn FilesViewer(props: FilesViewerProps, cx: Scope<FilesViewerEvent>) -> impl
         .facts(facts)
         .slot_nodes(move || {
             Nodes::of([
-                ("tools", Some(tools.clone())),
+                // Without a tool there is no frame of one.
+                (
+                    "tools",
+                    (p.filter.get() || p.views.with(|v| v.len() > 1)).then(|| tools.clone()),
+                ),
                 ("menu", Some(menu.clone())),
                 ("controls", Some(controls.clone())),
                 ("start", has_start().then(|| start.clone())),
@@ -2095,7 +2099,7 @@ fn list_view(st: St) -> View {
     });
 
     let count = computed(move || st.keys.with(|k| k.len()));
-    let rows = virtual_list(count, move |at: Position| {
+    let rows = page_list(count, move |at: Position| {
         // A cell made again only when its own row changes (its key, or the
         // row: opened, its depth), not with every pick.
         let row = computed(move || {
@@ -2737,7 +2741,7 @@ fn gallery_view(st: St) -> AnyElement {
         .flex_1()
         .min_h_0()
         .child(
-            scroll()
+            page_scroll()
                 .test_id("files-preview")
                 .flex_1()
                 .min_h_0()
@@ -2797,7 +2801,7 @@ fn gallery_view(st: St) -> AnyElement {
                 .into_element()
         }))
         .child(
-            scroll()
+            page_scroll()
                 .horizontal()
                 .element_ref(&strip_ref)
                 .test_id("files-strip")
@@ -3236,7 +3240,7 @@ fn columns_view(st: St) -> AnyElement {
                     )
                     .into_element();
             }
-            virtual_list(count, move |at: Position| {
+            page_list(count, move |at: Position| {
                 let row = computed(move || {
                     let key = key_at(at.index())?;
                     columns.with(|c| {
@@ -3475,7 +3479,7 @@ fn columns_view(st: St) -> AnyElement {
                 let focus = element_ref();
                 focus.on_focus_in(move || in_preview.set(true));
                 focus.on_focus_out(move || in_preview.set(false));
-                scroll()
+                page_scroll()
                     .test_id("files-preview")
                     .element_ref(&focus)
                     .flex_1()

@@ -125,6 +125,8 @@ pub struct Line {
     pub title: SharedString,
     /// Its icon.
     pub icon: Option<IconName>,
+    /// Drawn by the sidebar's `render_icon`, in place of a named one.
+    pub drawn_icon: bool,
     /// Its second line.
     pub detail: Option<SharedString>,
     /// When it was last active.
@@ -153,6 +155,23 @@ pub struct Line {
     pub descendants: u32,
     /// Its menu button.
     pub menu: bool,
+}
+
+/// A collapsed group of completed child conversations under a parent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompletedToggle {
+    /// Its parent conversation's id.
+    pub parent: SharedString,
+    /// How many completed direct children are grouped here.
+    pub count: u32,
+    /// Whether those completed children are currently expanded.
+    pub open: bool,
+    /// How deep: parent's depth + 1.
+    pub depth: u8,
+    /// Its elbow: `Middle` while expanded (children follow), `Last` while collapsed.
+    pub branch: Branch,
+    /// The levels (bit `l` for level `l`, from 1) whose line goes on past it.
+    pub rails: u32,
 }
 
 /// "Show all (N)".
@@ -196,6 +215,8 @@ pub enum Row {
     ShowAll(ShowAll),
     /// An empty list's words.
     Note(Note),
+    /// Collapsed completed child conversations under a parent.
+    CompletedToggle(CompletedToggle),
 }
 
 /// A row's identity among the rows: its kind and its id.
@@ -219,6 +240,7 @@ impl Row {
             Row::Line(l) => (3, l.id.clone()),
             Row::ShowAll(s) => (4, s.of.clone()),
             Row::Note(n) => (5, n.of.clone()),
+            Row::CompletedToggle(t) => (6, t.parent.clone()),
         }
     }
 }
@@ -257,6 +279,8 @@ pub struct Input<'a> {
     pub project_menu: bool,
     /// The app gives conversations a menu.
     pub conversation_menu: bool,
+    /// Collapse completed, non-pending child conversations under a toggle row.
+    pub collapse_completed_children: bool,
 }
 
 /// Projects' names by id (agentui's `projectNames`, one O(n) pass): of
@@ -574,6 +598,17 @@ fn lines_of<'a>(
     }
 }
 
+/// Whether a conversation and its entire subtree are completed with nothing
+/// pending, unread, failed, or currently open.
+fn is_completed_subtree(c: &AppConversation, current: Option<&str>) -> bool {
+    c.completed
+        && c.status.is_none()
+        && current != Some(c.id.as_str())
+        && c.children
+            .iter()
+            .all(|child| is_completed_subtree(child, current))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn line(
     input: &Input<'_>,
@@ -601,6 +636,7 @@ fn line(
         id: c.id.clone(),
         title: c.title.clone(),
         icon: c.icon,
+        drawn_icon: c.drawn_icon,
         detail: c.detail.clone(),
         time: c.time.clone(),
         mark: c.mark.as_ref().map(|m| (m.icon, m.label.clone())),
@@ -625,6 +661,58 @@ fn line(
     } else {
         rails
     };
+    if input.collapse_completed_children {
+        let current = input.current_conversation();
+        let mut active_children: Vec<&AppConversation> = Vec::new();
+        let mut completed_children: Vec<&AppConversation> = Vec::new();
+        for child in &c.children {
+            if is_completed_subtree(child, current) {
+                completed_children.push(child);
+            } else {
+                active_children.push(child);
+            }
+        }
+        if !completed_children.is_empty() {
+            let toggle_open = (input.fold)(&format!("{}:completed", c.id), false);
+            for child in active_children {
+                line(
+                    input,
+                    child,
+                    depth + 1,
+                    Some(Branch::Middle),
+                    through,
+                    false,
+                    timed,
+                    out,
+                );
+            }
+            let toggle_branch = if toggle_open {
+                Branch::Middle
+            } else {
+                Branch::Last
+            };
+            out.push(Row::CompletedToggle(CompletedToggle {
+                parent: c.id.clone(),
+                count: completed_children.len() as u32,
+                open: toggle_open,
+                depth: depth + 1,
+                branch: toggle_branch,
+                rails: through,
+            }));
+            if toggle_open {
+                let n = completed_children.len();
+                for (i, child) in completed_children.into_iter().enumerate() {
+                    let b = if i + 1 == n {
+                        Branch::Last
+                    } else {
+                        Branch::Middle
+                    };
+                    line(input, child, depth + 1, Some(b), through, false, timed, out);
+                }
+            }
+            return;
+        }
+    }
     let n = c.children.len();
     for (i, child) in c.children.iter().enumerate() {
         let b = if i + 1 == n {
@@ -718,6 +806,7 @@ mod tests {
             addable: false,
             project_menu: false,
             conversation_menu: false,
+            collapse_completed_children: false,
         }
     }
 
@@ -730,6 +819,7 @@ mod tests {
                 Row::Line(l) => format!("line {} {}", l.id, l.depth),
                 Row::ShowAll(s) => format!("all {} {}", s.of, s.total),
                 Row::Note(n) => format!("note {}", n.of),
+                Row::CompletedToggle(t) => format!("completed {} {} {}", t.parent, t.count, t.open),
             })
             .collect()
     }
@@ -893,5 +983,107 @@ mod tests {
         );
         let Row::Group(off) = &rows[3] else { panic!() };
         assert!(!off.add && off.room);
+    }
+
+    #[test]
+    fn line_carries_drawn_icon_flag() {
+        let mut custom = conv("c1", None, vec![]);
+        custom.drawn_icon = true;
+        let named = conv("c2", None, vec![]);
+        let projects = [project("app", vec![custom, named])];
+        let target = AppTarget::default();
+        let open = |_: &str, d: bool| d;
+        let i = input(&projects, &target, &open);
+        let rows = super::rows(&i, &names(Some(&projects), None, false));
+        let lines: Vec<&Line> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Line(l) => Some(l),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].drawn_icon);
+        assert!(!lines[1].drawn_icon);
+    }
+
+    #[test]
+    fn collapses_completed_children_while_keeping_active_and_current_visible() {
+        let mut done_a = conv("done-a", None, vec![]);
+        done_a.completed = true;
+        let mut done_b = conv("done-b", None, vec![]);
+        done_b.completed = true;
+        let mut done_unread = conv("done-unread", Some(ConversationStatus::Unread), vec![]);
+        done_unread.completed = true;
+        let running = conv("running", Some(ConversationStatus::Running), vec![]);
+        let waiting = conv("waiting", Some(ConversationStatus::Waiting), vec![]);
+        let failed = conv("failed", Some(ConversationStatus::Error), vec![]);
+        let parent = conv(
+            "parent",
+            None,
+            vec![running, done_a, waiting, done_b, failed, done_unread],
+        );
+        let projects = [project("app", vec![parent])];
+        let target = AppTarget::default();
+        let collapsed = |_: &str, d: bool| d;
+        let mut i = input(&projects, &target, &collapsed);
+        i.collapse_completed_children = true;
+        let rows = super::rows(&i, &names(Some(&projects), None, false));
+        assert_eq!(
+            kinds(&rows),
+            [
+                "heading Projects",
+                "project app true",
+                "line parent 0",
+                "line running 1",
+                "line waiting 1",
+                "line failed 1",
+                "line done-unread 1",
+                "completed parent 2 false",
+            ]
+        );
+
+        // Selecting a completed child keeps it exposed while the other stays collapsed.
+        let cur = AppCurrent {
+            conversation: Some("done-a".into()),
+            ..Default::default()
+        };
+        i.current = Some(&cur);
+        let rows = super::rows(&i, &names(Some(&projects), None, false));
+        assert_eq!(
+            kinds(&rows),
+            [
+                "heading Projects",
+                "project app true",
+                "line parent 0",
+                "line running 1",
+                "line done-a 1",
+                "line waiting 1",
+                "line failed 1",
+                "line done-unread 1",
+                "completed parent 1 false",
+            ]
+        );
+
+        // Expanding the completed group shows its children below the toggle row.
+        i.current = None;
+        let expanded = |k: &str, d: bool| if k == "parent:completed" { true } else { d };
+        i.fold = &expanded;
+        let rows = super::rows(&i, &names(Some(&projects), None, false));
+        assert_eq!(
+            kinds(&rows),
+            [
+                "heading Projects",
+                "project app true",
+                "line parent 0",
+                "line running 1",
+                "line waiting 1",
+                "line failed 1",
+                "line done-unread 1",
+                "completed parent 2 true",
+                "line done-a 1",
+                "line done-b 1",
+            ]
+        );
     }
 }

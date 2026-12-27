@@ -9,6 +9,7 @@ test("FoldLong keeps five thousand lines copyable while materializing only the v
   await app.press("Copy");
   expect(app.clipboard()!.endsWith("[5000] compiled module 5000")).toBe(true);
   await app.press("Show all 5000 lines");
+  await app.waitFor("id:long:chunks:chunk-0");
   expect(app.count("id:long:chunks:chunk-0")).toBe(1);
   expect(app.layout("id:long:chunks:code-0")!.x).toBe(folded.x);
   expect(app.count("id:long:chunks:chunk-4992")).toBe(0);

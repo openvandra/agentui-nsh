@@ -1,6 +1,6 @@
 //! UsageSummary and UsageSummaryRows: agentui's
-//! `src/components/usage-summary.tsx`, written by hand (tools/tsx2rs
-//!, "The turn's family by hand"): its gaps are one-off (a
+//! `src/components/usage-summary.tsx`, written by hand: its gaps are
+//! one-off (a
 //! `ReactNode` amount, `React.Children` counted, a labels const and a
 //! context of them). An amount, a label, a source, a reason and what has no
 //! price are text (`SharedString`); whether there are details is the

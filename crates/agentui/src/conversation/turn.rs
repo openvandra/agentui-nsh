@@ -2,8 +2,7 @@
 //! and the TSX library's `internal/turn-edits.ts`, `internal/turn-exploration.ts`):
 //! its parts as data, the runs, explorations and merged edits they fold
 //! into, the failures a later retry resolves, a run's line, a call's words,
-//! a thought's line and the folds a part is under. No view lives here
-//!.
+//! a thought's line and the folds a part is under. No view lives here.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -794,6 +793,11 @@ pub fn turn_edits(parts: &[AgentTurnPart]) -> Vec<EditGroup> {
         ) {
             paths.clear();
         }
+        // Large edits keep their own background index instead of parsing during grouping.
+        if part.diff.as_deref().is_some_and(crate::window::large) {
+            paths.clear();
+            continue;
+        }
         if !part.is_tool()
             || part.has_media()
             || !matches!(part.state(), AgentPartStatus::Done | AgentPartStatus::Error)
@@ -900,21 +904,21 @@ pub fn edit_target(parts: &[AgentTurnPart], id: &str) -> SharedString {
 /// A call's kind as the turn words it: a command read as a read, a
 /// search, a listing or an edit is that; an unknown kind a command.
 pub fn tool_kind(part: &AgentTurnPart) -> ToolKind {
-    let described = part
-        .command
-        .as_deref()
-        .map(|c| describe_command(c, part.description.as_deref()));
-    if part.kind.as_deref() == Some("command")
-        && let Some(k) = described.as_ref().and_then(|d| {
-            ToolKind::of(d.kind()).filter(|k| *k != ToolKind::Command && *k != ToolKind::Write)
-        })
+    action(part).0
+}
+
+fn action(part: &AgentTurnPart) -> (ToolKind, Option<DescribedCommand>) {
+    let kind = part.kind.as_deref().and_then(ToolKind::of);
+    if matches!(part.kind.as_deref(), Some("command") | None)
+        && let Some(command) = part.command.as_deref()
     {
-        return k;
+        let line = describe_command(command, part.description.as_deref());
+        return (
+            ToolKind::of(line.kind()).unwrap_or(ToolKind::Command),
+            Some(line),
+        );
     }
-    part.kind
-        .as_deref()
-        .and_then(ToolKind::of)
-        .unwrap_or(ToolKind::Command)
+    (kind.unwrap_or(ToolKind::Command), None)
 }
 
 /// A call's words: its title, its description, or its kind's verb and
@@ -923,15 +927,29 @@ pub fn tool_title(part: &AgentTurnPart, labels: &AgentTurnLabels, ended: bool) -
     if let Some(t) = &part.title {
         return t.clone();
     }
-    if let Some(d) = &part.description {
-        return d.clone();
+    let (kind, value) = action(part);
+    let phase = match part.state() {
+        AgentPartStatus::Running | AgentPartStatus::Waiting if ended => StepState::Stopped,
+        AgentPartStatus::Running => StepState::Running,
+        AgentPartStatus::Waiting => StepState::Waiting,
+        _ => StepState::Done,
+    };
+    if value.is_none()
+        && let Some(description) = &part.description
+    {
+        return description.clone();
     }
-    let value = part
-        .command
-        .as_deref()
-        .map(|c| describe_command(c, part.description.as_deref()));
-    let kind = tool_kind(part);
-    let target: String = match &value {
+    // A permission request names the command the reader would allow.
+    if phase == StepState::Waiting
+        && kind == ToolKind::Command
+        && let Some(first) = part
+            .command
+            .as_deref()
+            .and_then(|c| c.trim().lines().next())
+    {
+        return format!("{} {first}", (labels.verb)(kind, phase)).into();
+    }
+    let target: String = match value {
         Some(DescribedCommand::Read { paths }) | Some(DescribedCommand::Edit { paths }) => {
             if paths.len() == 1 {
                 paths[0].clone()
@@ -939,21 +957,29 @@ pub fn tool_title(part: &AgentTurnPart, labels: &AgentTurnLabels, ended: bool) -
                 (labels.files)(paths.len() as f64).to_string()
             }
         }
-        Some(DescribedCommand::Search { pattern, .. }) => pattern.clone(),
-        Some(DescribedCommand::List { path }) => path.clone(),
-        _ => part
+        Some(DescribedCommand::Search { pattern, .. }) => pattern,
+        Some(DescribedCommand::List { path }) => {
+            let mut parts = path.rsplit('/').filter(|p| !p.is_empty());
+            match (parts.next(), parts.next()) {
+                (Some(name), Some(parent)) => format!("{parent}/{name}"),
+                (Some(name), None) => name.to_string(),
+                _ => path,
+            }
+        }
+        Some(DescribedCommand::Run { command }) => command,
+        Some(DescribedCommand::Described { description }) => {
+            if phase != StepState::Stopped {
+                return description.into();
+            }
+            description
+        }
+        Some(DescribedCommand::Script) => labels.script.to_string(),
+        None => part
             .path
             .as_ref()
             .or(part.pattern.as_ref())
-            .or(part.command.as_ref())
             .map(|s| s.to_string())
             .unwrap_or_else(|| labels.script.to_string()),
-    };
-    let phase = match part.state() {
-        AgentPartStatus::Running if ended => StepState::Stopped,
-        AgentPartStatus::Running => StepState::Running,
-        AgentPartStatus::Waiting => StepState::Waiting,
-        _ => StepState::Done,
     };
     let visible = if matches!(kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write) {
         target

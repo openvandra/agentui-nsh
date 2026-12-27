@@ -7,7 +7,7 @@
 use nsh_core::keymap::{OverFocused, When};
 
 use super::*;
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 use crate::ui::tabs::{tabs, tabs_list, tabs_trigger};
 
 /// The expanded editor's height: agentui's `min(40rem, 80dvh)`, less an
@@ -233,7 +233,7 @@ pub(super) fn preview(c: ComposerCx) -> impl IntoElement {
     when(
         move || c.expanded.get() && c.preview.get(),
         move || {
-            scroll()
+            popup_scroll()
                 .test_id(&c.id("preview"))
                 .w_full()
                 .style_with(|s| s.h(px(height())))

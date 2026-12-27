@@ -166,8 +166,7 @@ export function rustType(type: Type, ctx: MapContext): RustType {
     const kept = params.filter((p) => !p.unresolved?.startsWith("DOM event"));
     return {
       rust: `Callback<(${kept.map((p) => p.rust).join(", ")}${kept.length === 1 ? "," : ""}), ${r.rust}>`,
-      // A callback returning a promise is one the component awaits: an event with a reply
-      //.
+      // A callback returning a promise is one the component awaits: an event with a reply.
       unresolved: firstReason([...kept, r.unresolved?.startsWith("a Promise") ? { rust: r.rust } : r]),
       ...(domEvent ? {} : {}),
     };

@@ -7,7 +7,12 @@ phoneTest("PhoneSidebar names navigation and keeps folded marks clear of always-
   await app.press("role:button[Toggle Sidebar]");
   expect(app.count("role:dialog[Projects and conversations]")).toBe(1);
   expect(app.count("role:button[Close]")).toBe(0);
-  expect(app.count("role:button[More for Review app]")).toBe(1);
+  expect(app.count("role:button[More for Review app]")).toBe(0);
+  await app.longPress("role:button[Review app Running]");
+  await app.waitFor("id:sidebar-menu-title:run");
+  expect(app.count("role:menuitem[Rename]")).toBe(1);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("role:menu") === 0);
   for (const [name, status] of [
     ["app", "Running"],
     ["tools", "Needs you"],

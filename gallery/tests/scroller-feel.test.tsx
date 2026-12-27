@@ -66,8 +66,8 @@ test("animated row growth preserves the reading offset after settling", async ()
 });
 test("prepend during a native scroll gesture compensates without moving the reading target", async () => {
   // Headless List moves the reading row by 700pt instead of 300pt here, while
-  // macOS keeps it exact and a headless run without the prepend moves 300pt
-  //. Assert on the platform host only.
+  // macOS keeps it exact and a headless run without the prepend moves 300pt.
+  // Assert on the platform host only.
   if (await isHeadless()) {
     console.log("skipped headless: native List prepend compensation during a gesture differs from macOS");
     return;

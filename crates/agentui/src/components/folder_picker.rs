@@ -1,6 +1,6 @@
 //! FolderPicker and FolderPickerPanel: agentui's
-//! `src/components/folder-picker.tsx`, written by hand (tools/tsx2rs
-//!, "FolderPicker"): a folder to choose from the app's tree,
+//! `src/components/folder-picker.tsx`, written by hand: a folder to choose
+//! from the app's tree,
 //! a path steering it with inline completion, the app's places, a new
 //! folder made in place, the app's note on the picked one, and Choose; in a
 //! dialog, or a page over the window on a touch-first screen.
@@ -1542,7 +1542,7 @@ fn places_select(st: St) -> impl IntoElement {
         .accessibility_label(move || Some(st.labels().places))
         .cover(Some(false))
         .offset(px(4.0))
-        .popup_class(Some(SharedString::from(SELECT_POPUP_CLASS)))
+        .popup_class(move || crate::popup::list_popup_class(SELECT_POPUP_CLASS))
         .list_class(Some(SharedString::from("p-1")))
         .item_class(Some(SharedString::from(SELECT_ITEM_CLASS)))
         .trigger(

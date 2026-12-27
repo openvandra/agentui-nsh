@@ -75,8 +75,7 @@ test("Narrow anchors folded permissions above its own composer", async () => {
   });
   const list = app.layout("role:dialog[Permissions]")!,
     frame = app.layout("id:composer:frame")!;
-  // agentui's popup is the list's own surface, 8 points above the composer
-  //.
+  // agentui's popup is the list's own surface, 8 points above the composer.
   expect(Math.abs(list.y + list.height - (frame.y - 8))).toBeLessThanOrEqual(1);
   expect(list.x + list.width).toBeGreaterThan(frame.x + frame.width / 2);
 });

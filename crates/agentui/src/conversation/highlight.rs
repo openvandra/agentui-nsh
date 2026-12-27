@@ -328,11 +328,22 @@ type Tokens = Vec<(Range<usize>, CodeToken)>;
 /// The tokens of each of `text`'s lines (`\n` ends each), parsed on from
 /// `parse`, which ends after the last.
 fn tokenize(parse: &mut Parse, text: &str) -> Vec<Tokens> {
+    tokenize_until(parse, text, None)
+}
+
+fn tokenize_until(
+    parse: &mut Parse,
+    text: &str,
+    cancel: Option<&crate::window::Cancel>,
+) -> Vec<Tokens> {
     let highlighter = Highlighter::new(theme());
     let set = syntaxes();
     let mut out = Vec::new();
     let mut line = String::new();
     for piece in text.split_inclusive('\n') {
+        if cancel.is_some_and(crate::window::Cancel::stopped) {
+            break;
+        }
         // The syntaxes expect each line with its break, the last one too.
         line.clear();
         line.push_str(piece);
@@ -721,6 +732,7 @@ struct Highlighting {
     /// The hook's owner: its tasks are its, not the effect run's that
     /// started them (a run again would end them).
     owner: Owner,
+    cancel: crate::window::Cancel,
     /// A terminal's output (`ansi`): the complete lines read so far and the
     /// text they came from (ANSI has no grammar state: a line is read once).
     ansi: (String, Vec<CodeLine>),
@@ -748,6 +760,7 @@ pub fn use_highlighted_code(
         tail: None,
         tail_pending: false,
         owner: Owner::current(),
+        cancel: crate::window::Cancel::scoped(),
         ansi: (String::new(), Vec::new()),
     }));
     effect(move || {
@@ -842,7 +855,8 @@ fn update(state: &Rc<RefCell<Highlighting>>) {
         match (s.syntax, s.done.parse.clone()) {
             (Some(syntax), Some(mut parse)) => {
                 let name = syntax.name.as_str();
-                let cheap = rate(name).is_some_and(|r| r * new.len() as f64 <= BUDGET);
+                let cheap =
+                    new.len() <= 4096 && rate(name).is_some_and(|r| r * new.len() as f64 <= BUDGET);
                 if cheap {
                     let started = Instant::now();
                     let tokens = tokenize(&mut parse, new);
@@ -855,13 +869,14 @@ fn update(state: &Rc<RefCell<Highlighting>>) {
                     s.pending = Some(generation);
                     let new = new.to_string();
                     let task_state = state.clone();
+                    let cancel = s.cancel.clone();
                     let owner = s.owner;
                     owner.run(|| {
                         spawn(async move {
                             let len = new.len();
                             let job = blocking(move || {
                                 let started = Instant::now();
-                                let tokens = tokenize(&mut parse, &new);
+                                let tokens = tokenize_until(&mut parse, &new, Some(&cancel));
                                 (new, tokens, parse, started.elapsed().as_nanos() as f64)
                             })
                             .await;
@@ -973,9 +988,10 @@ fn tail_tokens(state: &Rc<RefCell<Highlighting>>, s: &mut Highlighting, rest: &s
         return Tokens::new();
     };
     let name = s.syntax.map(|syntax| syntax.name.as_str());
-    let cheap = name
-        .and_then(rate)
-        .is_none_or(|r| r * rest.len() as f64 <= TAIL_BUDGET);
+    let cheap = rest.len() <= 4096
+        && name
+            .and_then(rate)
+            .map_or(rest.len() <= 256, |r| r * rest.len() as f64 <= TAIL_BUDGET);
     if cheap {
         let started = Instant::now();
         let tokens = tokenize(&mut parse, rest).pop().unwrap_or_default();
@@ -992,11 +1008,14 @@ fn tail_tokens(state: &Rc<RefCell<Highlighting>>, s: &mut Highlighting, rest: &s
         s.tail_pending = true;
         let generation = s.generation;
         let text = rest.to_string();
+        let cancel = s.cancel.clone();
         let state = state.clone();
         s.owner.run(|| {
             spawn(async move {
                 let job = blocking(move || {
-                    let tokens = tokenize(&mut parse, &text).pop().unwrap_or_default();
+                    let tokens = tokenize_until(&mut parse, &text, Some(&cancel))
+                        .pop()
+                        .unwrap_or_default();
                     (text, tokens)
                 })
                 .await;

@@ -1,6 +1,6 @@
 //! UsageMeter, UsageMeterGraphic, UsageMeterList, UsageMeterBreakdown:
-//! agentui's `src/components/usage-meter.tsx`, written by hand (tools/tsx2rs
-//!, "UsageMeter"): its props are a union of a meter's and of
+//! agentui's `src/components/usage-meter.tsx`, written by hand: its props
+//! are a union of a meter's and of
 //! rings' (`rings` or `value`), its pictures inline SVG and its meters
 //! base-ui's Meter, none of which the translator lowers soundly. The look,
 //! states and names are agentui's: a 16-point ring (or two concentric ones,
@@ -22,7 +22,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 use crate::{
     popup::PopupParts,
     style::PartTestId,
@@ -858,7 +858,8 @@ pub fn UsageMeterBreakdown(
             .rows
             .with(|rows| rows.iter().any(|r| r.amount.is_some()))
     };
-    let in_composer = use_context::<crate::components::ComposerCx>().is_some();
+    let composer = use_context::<crate::components::ComposerCx>();
+    let in_composer = composer.is_some();
     let is_bar =
         move || props.rings.with(Option::is_none) && props.variant.get() == UsageMeterVariant::Bar;
     let standalone_bar = move || !in_composer && is_bar();
@@ -1112,7 +1113,7 @@ pub fn UsageMeterBreakdown(
             .child(when(
                 move || props.rows.with(|r| !r.is_empty()),
                 move || {
-                    scroll()
+                    popup_scroll()
                         .test_id(&format!("{usage}:rows"))
                         .mx(px(-4.0))
                         .min_h_0()
@@ -1204,7 +1205,7 @@ pub fn UsageMeterBreakdown(
                             |(i, a): &(usize, UsageMeterAction)| {
                                 a.key.clone().unwrap_or_else(|| i.to_string().into())
                             },
-                            move |action, _| action_row(action, cx),
+                            move |action, _| action_row(action, cx, composer),
                         ))
                 },
             ))
@@ -1313,6 +1314,7 @@ fn part_grey(index: usize, s: StyleRefinement) -> StyleRefinement {
 fn action_row(
     action: ReadSignal<(usize, UsageMeterAction)>,
     cx: Scope<UsageMeterBreakdownEvent>,
+    composer: Option<crate::components::ComposerCx>,
 ) -> AnyElement {
     let index = move || action.with(|a| a.0) as f64;
     let label = move || action.with(|a| a.1.label.clone());
@@ -1365,7 +1367,12 @@ fn action_row(
                     None => label(),
                 })
             })
-            .on_press(move || cx.emit(UsageMeterBreakdownEvent::Action(index())))
+            .on_press(move || {
+                cx.emit(UsageMeterBreakdownEvent::Action(index()));
+                if let Some(composer) = composer {
+                    composer.close_sheet();
+                }
+            })
             .app_class(Some(SharedString::from(ACTION_ROW)))
             .child(words())
     })

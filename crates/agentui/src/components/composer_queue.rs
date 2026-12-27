@@ -20,7 +20,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::scroll::scroll;
+use crate::scroll::{page_scroll, popup_scroll};
 use crate::{
     func::Func,
     platform::is_desktop,
@@ -1153,7 +1153,7 @@ fn phone_shelf(q: Q, managing: Signal<bool>) -> impl IntoElement {
             (l.queued)(props.items.with(|i| i.len() as f64))
         }
     };
-    crate::components::composer::shelf()
+    crate::scroll::shield(crate::components::composer::shelf())
         .role(AccessibilityRole::Region)
         .optional_label(move || Some(name()))
         .px_0()
@@ -1435,7 +1435,7 @@ fn rows(
     reorder: Reorder,
 ) -> impl IntoElement {
     let _ = editing_index;
-    scroll()
+    page_scroll()
         .flex_shrink(1.0)
         .style_with(move |s| if expanded.get() { s.max_h_60() } else { s })
         .child(
@@ -2525,7 +2525,7 @@ fn dialog_list(m: M) -> impl IntoElement {
         // `/` goes to the search.
         on_key_with("/", keys, move |_| m.filter.focus());
     });
-    scroll()
+    popup_scroll()
         .min_h_0()
         .flex_1()
         .border_t_1()
@@ -2896,7 +2896,11 @@ fn dialog_row(
     let is_selected_style = is_selected.clone();
     let lifted_style = lifted.clone();
     let is_sending_mark = is_sending;
-    view()
+    let elsewhere = {
+        let is_editing = is_editing.clone();
+        move || !is_editing()
+    };
+    let row = view()
         .test_id(&format!("queue:manager:{id}"))
         .group()
         .relative()
@@ -2949,7 +2953,8 @@ fn dialog_row(
         .child(when(move || !is_sending_mark(), move || handle.clone()))
         .child(queue_index(position, true, true).mt(px(1.0)))
         .child(body)
-        .child(when(move || !is_editing(), move || actions.clone()))
+        .child(when(move || !is_editing(), move || actions.clone()));
+    crate::scroll::shield_while(row, elsewhere)
 }
 
 /// A message's files in the manager: its pictures by name or count, each
@@ -3028,6 +3033,8 @@ fn edit_form(m: M) -> impl IntoElement {
             .with(|e| e.as_ref().map(|(_, t)| t.clone()).unwrap_or_default())
     };
     let end = untracked(|| words().encode_utf16().count());
+    let focused = signal(false);
+    crate::scroll::typing_field(move || focused.get());
     view()
         .flex_col()
         .gap_2()
@@ -3048,6 +3055,8 @@ fn edit_form(m: M) -> impl IntoElement {
                     })
                 })
                 .on_submit(move |_: &str| m.save_edit())
+                .on_focus(move || focused.set(true))
+                .on_blur(move || focused.set(false))
                 .w_full()
                 .p_0()
                 .outline_none()

@@ -39,6 +39,7 @@ for (const suffix of ["", "-reply", "-header", "-tail", "-far"])
         });
         const far = suffix === "-far";
         if (far) expect(app.shows("id:before-0")).toBe(true);
+        else await app.waitFor("role:button[Show all 5000 lines]");
         expect(app.shows("role:button[Show all 5000 lines]")).toBe(!far);
         const query = far || suffix === "-tail" ? "z" : "amberneedle";
         for (const key of query) await app.keyboard.press(key);

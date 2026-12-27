@@ -21,6 +21,7 @@ test("PdfViewer pages: rail navigation zoom and explicit text find retain page i
   // The find bar's field is agentui's ViewerFind, named by the bar (the TSX library's own
   // field was pdf-query).
   await app.type("id:pdf-find", "composer");
+  await app.waitUntil(() => app.texts().includes("1 of 8"));
   expect(app.count("id:pdf-text:0")).toBe(1);
   expect(app.texts()).toContain("1 of 8");
   await app.keyboard.press("enter");
@@ -37,10 +38,19 @@ test("PdfViewer pages: rail navigation zoom and explicit text find retain page i
 
 test("Page names resolve beyond the formatter cache capacity", async () => {
   using app = await open("./fixtures/pdf-many-labels.tsx", { platform: "macos", width: 600, height: 700 });
-  await app.waitFor("role:region[Sheet 137 of 137]");
-  await app.waitFor("role:button[Sheet 137 of 137]");
+  // Both lists are virtual. Visit every page, scrolling the rail as its window moves.
+  await app.waitFor("role:button[Sheet 1 of 137]");
   for (let page = 1; page <= 137; page++) {
     const label = `Sheet ${page} of 137`;
+    // The list mounts thumbnails in batches, including offscreen neighbors.
+    // Advance by less than a viewport until the next batch mounts.
+    for (let step = 0; step < 6 && !app.count(`role:button[${label}]`); step++) {
+      await app.scroll("id:pdf-thumbnails", 400);
+    }
+    await app.waitFor(`role:button[${label}]`);
+    if (page > 1) await app.press("role:button[Next page]");
+    await app.waitUntil(() => app.accessibility(`role:button[${label}]`)?.selected === true);
+    await app.waitFor(`role:region[${label}]`);
     expect(app.accessibility(`id:pdf-page:${page - 1}`)?.name).toBe(label);
     expect(app.count(`role:button[${label}]`)).toBe(1);
   }

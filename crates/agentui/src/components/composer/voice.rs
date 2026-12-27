@@ -1,5 +1,5 @@
-//! ComposerVoice: agentui's voice input, the mic of the composer's toolbar
-//!. nsh plays audio but does
+//! ComposerVoice: agentui's voice input, the mic of the composer's toolbar.
+//! nsh plays audio but does
 //! not capture it or make out words, so, as in agentui, recording and
 //! recognition are the app's: the mic asks for a take (`Start`), the app
 //! records and answers (`started`, or `start_failed` with why), and Done
@@ -28,7 +28,7 @@ use nsh_core::{
 use nsh_core::platform::Lifecycle;
 
 use super::*;
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 use crate::ui::{
     dropdown_menu::{dropdown_menu, dropdown_menu_radio_group, dropdown_menu_radio_item},
     spinner::spinner,
@@ -1777,7 +1777,7 @@ fn live_words(c: ComposerCx) -> impl IntoElement {
             format!("{trail}{after}"),
         )
     };
-    scroll()
+    popup_scroll()
         .test_id(&c.id("live"))
         .max_h(px(LINES * LINE + PAD))
         .child(
@@ -1811,6 +1811,9 @@ pub(super) fn hold_cover(c: ComposerCx) -> impl IntoElement {
         idiom() != Idiom::Desktop
             && voice.read(|p| p.hold_to_talk.get()).unwrap_or(false)
             && !voice.keyboard_up()
+            && !c.disabled.get()
+            && c.status.get() == ComposerStatus::Ready
+            && (voice.held.get() || matches!(voice.phase.get(), Phase::Idle | Phase::Finishing))
     };
     when(shows, move || {
         hold_to_talk(view().test_id(&c.id("hold-editor")).absolute().inset_0(), c)

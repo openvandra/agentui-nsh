@@ -5,13 +5,16 @@ test("table Default and Formats copy and export", async () => {
   const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 900 });
   await app.press("id:page:table-preview");
   await app.press("role:button[Copy as text] >> nth=0");
+  await app.waitFor("role:button[Copied]");
   expect(app.count("role:button[Copied]")).toBe(1);
   // agentui shows Download on every table (without onDownload it saves a file), the empty one's too.
   await app.press("role:button[Download] >> nth=0");
   await app.press("role:menuitem[CSV]");
+  await app.waitUntil(() => app.texts().includes("table.csv"));
   expect(app.texts().includes("table.csv")).toBe(true);
   await app.press("role:button[Download] >> nth=0");
   await app.press("role:menuitem[Markdown]");
+  await app.waitUntil(() => app.texts().includes("table.md"));
   expect(app.texts().includes("table.md")).toBe(true);
 });
 test("table FullScreen closes and Empty stays visible", async () => {

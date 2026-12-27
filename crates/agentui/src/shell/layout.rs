@@ -73,6 +73,9 @@ pub struct LayoutInput {
     pub max_sidebar: f64,
     /// `minMainWidth`.
     pub min_main: f64,
+    /// `minMainWidthBesideSidebar`: the main area's narrowest for the sidebar
+    /// to have its width, where that is less than `min_main`.
+    pub min_main_beside: Option<f64>,
     /// `minTouchMainWidth` (`None`: `false`, fold).
     pub min_touch_main: Option<f64>,
     /// The open panel's need, if any.
@@ -182,12 +185,18 @@ impl LayoutInput {
         } else {
             self.min_main
         };
+        let gives_way = if compact {
+            main_width
+        } else {
+            self.min_main_beside
+                .map_or(main_width, |w| w.min(main_width))
+        };
         let room = self.room(self.min_sidebar, beside_panel);
         let shown_width = self
             .min_sidebar
             .max(
                 self.clamp(self.width)
-                    .min(self.min_sidebar + room - main_width),
+                    .min(self.min_sidebar + room - gives_way),
             )
             .round();
         let sheet = !self.phone
@@ -223,6 +232,7 @@ mod tests {
             min_sidebar: 208.0,
             max_sidebar: 480.0,
             min_main: 600.0,
+            min_main_beside: None,
             min_touch_main: Some(432.0),
             panel: None,
             book: None,
@@ -247,6 +257,20 @@ mod tests {
         // 800: 576 < 600: folded to a sheet (the rail column takes 48 then).
         let c = input(800.0).compute();
         assert!(c.folded && c.sheet);
+    }
+
+    #[test]
+    fn the_main_area_gives_way_to_the_sidebar_s_width_but_folds_it_no_sooner() {
+        // An iPhone Duo open, between its column and the other edge.
+        let mut i = input(867.0);
+        i.width = 320.0;
+        assert_eq!(i.compute().shown_width, 251.0);
+        i.min_main_beside = Some(368.0);
+        let c = i.compute();
+        assert!(!c.folded);
+        assert_eq!(c.shown_width, 320.0);
+        i.area = Some(800.0);
+        assert!(i.compute().folded);
     }
 
     #[test]

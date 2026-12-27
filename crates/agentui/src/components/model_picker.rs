@@ -19,7 +19,7 @@ use std::rc::Rc;
 use nsh_base::{CommandApi, CommandEntry, CommandGroup, CommandItem};
 use nsh_core::{LineHeight, LiveRegion, element::StyleRefinement, prelude::*};
 
-use crate::scroll::scroll;
+use crate::scroll::popup_scroll;
 use crate::{
     components::composer_select::{
         ComposerSelectCx, ComposerSelectEvent, composer_select, composer_select_content,
@@ -630,8 +630,12 @@ pub enum ModelPickerEvent {
 
 /// agentui's `searchLook`: a flush search over the list, a hairline under
 /// it, 13 points; group names small and faint; rows 13 points.
-const SEARCH_BAR: &str = "h-8 min-w-0 flex-row items-center border-b border-border bg-transparent ps-2 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50";
+const SEARCH_BAR: &str = "h-8 min-w-0 flex-row items-center border-b border-border bg-transparent ps-2 focus-within:border-ring";
 const SEARCH: &str = "flex-1 min-w-0 h-full text-(length:--text-2sm) leading-(--leading-2sm) text-popover-foreground placeholder:text-muted-foreground";
+// The thinking's thumb, as agentui's `effortSliderLook` has it: white, with no
+// line, floating over the steps' dots.
+const EFFORT_THUMB: &str =
+    "size-4 shrink-0 rounded-full bg-white shadow-float ring-ring/50 focus-visible:ring-3";
 const LIST: &str = "max-h-80 py-1";
 const ITEM: &str = "relative mx-1 min-h-8 flex-col justify-center rounded-(--radius-md) px-2 py-1 text-(length:--text-2sm) leading-(--leading-2sm) disabled:opacity-50 focus:bg-muted focus:text-foreground group";
 const GROUP: &str =
@@ -2422,6 +2426,7 @@ fn ModelPickerBody() -> impl IntoElement {
             Some(m) => (m.detail.clone(), true),
             None => (untracked(|| p.unset.get()).and_then(|u| u.detail), false),
         };
+        let tick = id.clone();
         view()
             .flex_row()
             .items_center()
@@ -2456,6 +2461,16 @@ fn ModelPickerBody() -> impl IntoElement {
                         DETAIL
                     })))
             }))
+            // The tick of the chosen one, its room kept on every row.
+            .child(
+                view().pl_2().ml(Length::Auto).flex_shrink_0().child(
+                    glyph_stroked(|| IconName::Tick02, None, "2")
+                        .size_4()
+                        .style_with(move |s| {
+                            s.opacity(if entry_checked(&tick) { 1.0 } else { 0.0 })
+                        }),
+                ),
+            )
             .into_element()
     };
     // The chosen row is a step bolder (`data-checked:font-medium`).
@@ -2561,77 +2576,81 @@ fn ModelPickerBody() -> impl IntoElement {
             view()
                 .role(AccessibilityRole::Group)
                 .optional_label(move || Some(mp.labels().places))
-                .flex_row()
-                .gap_1()
-                .px_1()
-                .py_1()
                 .border_b_1()
                 .border_color(color::border())
-                .overflow_hidden()
-                .child(each(
-                    move || p.places.get(),
-                    |pl: &ModelPlace| pl.id.clone(),
-                    move |pl: ReadSignal<ModelPlace>, _| {
-                        let id = untracked(|| pl.with(|pl| pl.id.clone()));
-                        let id2 = id.clone();
-                        let chosen = computed(move || mp.place().as_ref() == Some(&id2));
-                        let chosen = move || chosen.get();
-                        view()
-                            .role(AccessibilityRole::Button)
-                            .focusable(true)
-                            .optional_label(move || Some(pl.with(|pl| pl.label.clone())))
-                            .accessibility_state(move || AccessibilityState {
-                                pressed: Some(if chosen() {
-                                    nsh_core::Checked::True
-                                } else {
-                                    nsh_core::Checked::False
-                                }),
-                                ..AccessibilityState::default()
-                            })
-                            .on_press(move || mp.choose_place(&id))
-                            .focus_visible(crate::style::focus_ring_only)
-                            .flex_row()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_2()
-                            .h_7()
-                            .px_2()
-                            .rounded(px(number::radius_md()))
-                            .whitespace_nowrap()
-                            .app_class(Some(SharedString::from(
-                                "hover:bg-muted hover:text-foreground",
-                            )))
-                            .style_with(move |s| {
-                                let s = s
-                                    .text_size(px(number::text_2sm()))
-                                    .line_height(LineHeight::Points(px(number::leading_2sm())));
-                                if chosen() {
-                                    s.bg(color::muted())
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(color::foreground())
-                                } else {
-                                    s.text_color(color::muted_foreground())
-                                }
-                            })
-                            .child(text(move || pl.with(|pl| pl.label.clone())))
-                            .child(when(
-                                move || pl.with(|pl| pl.dot),
-                                move || {
-                                    let id = untracked(|| pl.with(|pl| pl.id.clone()));
-                                    view()
-                                        .test_id(&format!("model-picker:dot:{id}"))
-                                        .size_1p5()
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(color::muted_foreground())
-                                },
-                            ))
-                            .child(when(
-                                move || pl.with(|pl| pl.loading),
-                                || spin().accessible(false).size_3p5(),
-                            ))
-                    },
-                ))
+                // More machines than fit are scrolled to.
+                .child(
+                    popup_scroll()
+                        .horizontal()
+                        .scrollbar(false)
+                        .test_id("model-picker:places")
+                        .w_full()
+                        .h(px(36.0))
+                        .child(view().flex_row().gap_1().px_1().py_1().child(each(
+                            move || p.places.get(),
+                            |pl: &ModelPlace| pl.id.clone(),
+                            move |pl: ReadSignal<ModelPlace>, _| {
+                                let id = untracked(|| pl.with(|pl| pl.id.clone()));
+                                let id2 = id.clone();
+                                let chosen = computed(move || mp.place().as_ref() == Some(&id2));
+                                let chosen = move || chosen.get();
+                                view()
+                                    .role(AccessibilityRole::Button)
+                                    .focusable(true)
+                                    .optional_label(move || Some(pl.with(|pl| pl.label.clone())))
+                                    .accessibility_state(move || AccessibilityState {
+                                        pressed: Some(if chosen() {
+                                            nsh_core::Checked::True
+                                        } else {
+                                            nsh_core::Checked::False
+                                        }),
+                                        ..AccessibilityState::default()
+                                    })
+                                    .on_press(move || mp.choose_place(&id))
+                                    .focus_visible(crate::style::focus_ring_only)
+                                    .flex_row()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .h_7()
+                                    .px_2()
+                                    .rounded(px(number::radius_md()))
+                                    .whitespace_nowrap()
+                                    .app_class(Some(SharedString::from(
+                                        "hover:bg-muted hover:text-foreground",
+                                    )))
+                                    .style_with(move |s| {
+                                        let s = s.text_size(px(number::text_2sm())).line_height(
+                                            LineHeight::Points(px(number::leading_2sm())),
+                                        );
+                                        if chosen() {
+                                            s.bg(color::muted())
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(color::foreground())
+                                        } else {
+                                            s.text_color(color::muted_foreground())
+                                        }
+                                    })
+                                    .child(text(move || pl.with(|pl| pl.label.clone())))
+                                    .child(when(
+                                        move || pl.with(|pl| pl.dot),
+                                        move || {
+                                            let id = untracked(|| pl.with(|pl| pl.id.clone()));
+                                            view()
+                                                .test_id(&format!("model-picker:dot:{id}"))
+                                                .size_1p5()
+                                                .flex_shrink_0()
+                                                .rounded_full()
+                                                .bg(color::muted_foreground())
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || pl.with(|pl| pl.loading),
+                                        || spin().accessible(false).size_3p5(),
+                                    ))
+                            },
+                        ))),
+                )
         },
     );
     let unset_row = when(
@@ -2809,7 +2828,8 @@ fn ModelPickerBody() -> impl IntoElement {
                     .then(|| glyph_stroked(|| IconName::Clock01, None, "2").size_4()),
             )
             .child(
-                (!e.recent)
+                // Under a section, whose heading has the icon, it has none.
+                (!e.recent && e.section.is_none())
                     .then(|| {
                         p.group_icon
                             .get()
@@ -2919,58 +2939,67 @@ fn ModelPickerBody() -> impl IntoElement {
                 .w_36()
                 .h(move || px(pane_height()))
                 .child(
-                    view()
-                        .element_ref(&rail_ref)
-                        .role(AccessibilityRole::Tablist)
-                        .optional_label(move || Some(mp.labels().groups))
+                    popup_scroll()
+                        .scrollbar(false)
+                        .test_id("model-picker:rail")
                         .w_full()
-                        .flex_col()
-                        .p_1()
-                        .border_r_1()
-                        .border_color(color::border())
-                        .overflow_hidden()
                         .style_with(move |s| s.h(px(pane_height())))
-                        .child(each(
-                            move || mp.runs(),
-                            |r: &Run| r.key.clone(),
-                            move |r: ReadSignal<Run>, _| {
-                                let (section, first) =
-                                    untracked(|| r.with(|r| (r.section.clone(), r.first)));
-                                let s2 = section.clone();
-                                view()
-                                    .flex_col()
-                                    // Set apart from the one before: a rule and room.
-                                    .style_with(move |s| {
-                                        if !first && section.is_some() {
-                                            s.mt_1()
-                                                .pt_1()
-                                                .border_t_1()
-                                                .border_color(color::border())
-                                        } else {
-                                            s
-                                        }
-                                    })
-                                    .child(s2.clone().map(|sec| {
-                                        dynamic(move || {
-                                            let n = r.with(|r| r.entries.len());
-                                            Some(section_heading(sec.clone(), n))
-                                        })
-                                    }))
-                                    .child(each(
-                                        move || {
-                                            let open =
-                                                s2.as_ref().is_none_or(|s| mp.section_open(s));
-                                            if open {
-                                                r.with(|r| r.entries.clone())
-                                            } else {
-                                                Vec::new()
-                                            }
-                                        },
-                                        |e: &Entry| e.key.clone(),
-                                        move |e: ReadSignal<Entry>, _| tab(untracked(|| e.get())),
-                                    ))
-                            },
-                        )),
+                        .child(
+                            view()
+                                .element_ref(&rail_ref)
+                                .role(AccessibilityRole::Tablist)
+                                .optional_label(move || Some(mp.labels().groups))
+                                .w_full()
+                                .flex_col()
+                                .p_1()
+                                .border_r_1()
+                                .border_color(color::border())
+                                .style_with(move |s| s.min_h(px(pane_height())))
+                                .child(each(
+                                    move || mp.runs(),
+                                    |r: &Run| r.key.clone(),
+                                    move |r: ReadSignal<Run>, _| {
+                                        let (section, first) =
+                                            untracked(|| r.with(|r| (r.section.clone(), r.first)));
+                                        let s2 = section.clone();
+                                        view()
+                                            .flex_col()
+                                            // Set apart from the one before: a rule and room.
+                                            .style_with(move |s| {
+                                                if !first && section.is_some() {
+                                                    s.mt_1()
+                                                        .pt_1()
+                                                        .border_t_1()
+                                                        .border_color(color::border())
+                                                } else {
+                                                    s
+                                                }
+                                            })
+                                            .child(s2.clone().map(|sec| {
+                                                dynamic(move || {
+                                                    let n = r.with(|r| r.entries.len());
+                                                    Some(section_heading(sec.clone(), n))
+                                                })
+                                            }))
+                                            .child(each(
+                                                move || {
+                                                    let open = s2
+                                                        .as_ref()
+                                                        .is_none_or(|s| mp.section_open(s));
+                                                    if open {
+                                                        r.with(|r| r.entries.clone())
+                                                    } else {
+                                                        Vec::new()
+                                                    }
+                                                },
+                                                |e: &Entry| e.key.clone(),
+                                                move |e: ReadSignal<Entry>, _| {
+                                                    tab(untracked(|| e.get()))
+                                                },
+                                            ))
+                                    },
+                                )),
+                        ),
                 )
         },
     );
@@ -3561,7 +3590,7 @@ fn ModelPickerBody() -> impl IntoElement {
         .child(when(
             move || mp.cards(),
             move || {
-                Interactive::test_id(scroll(), "model-picker:popup:body")
+                Interactive::test_id(popup_scroll(), "model-picker:popup:body")
                     .flex_1()
                     .min_h_0()
                     .child(touch_groups(mp))
@@ -3787,32 +3816,80 @@ fn effort_slider_row(mp: Mp, model: Memo<Option<ModelOption>>) -> impl IntoEleme
                 )
             })
             .otherwise(move || {
-                view().relative().min_w_0().flex_1().child(
-                    crate::ui::slider::slider()
-                        .test_id("model-effort:track")
-                        .min(0.0)
-                        .max(move || last().max(1) as f64)
-                        .step(1.0)
-                        .value(move || Some(vec![index() as f64]))
-                        .accessibility_label(move || {
-                            let (s, c) = steps.get();
-                            let name = c.map(|c| {
-                                if Some(&c.value) == default().as_ref() {
-                                    (mp.labels().effort_default)(c.label)
-                                } else {
-                                    c.label
-                                }
-                            });
-                            let _ = s;
-                            Some(
-                                format!("{}: {}", mp.labels().effort, name.unwrap_or_default())
-                                    .into(),
-                            )
-                        })
-                        .on_value_change(move |v: &Vec<f64>| {
-                            choose(v.first().copied().unwrap_or(0.0).round() as usize)
-                        }),
-                )
+                view()
+                    .relative()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        nsh_base::slider()
+                            .test_id("model-effort:track")
+                            .w_full()
+                            .min(0.0)
+                            .max(move || last().max(1) as f64)
+                            .step(1.0)
+                            .value(move || Some(nsh_base::SliderValue::Single(index() as f64)))
+                            .track_class(Some(SharedString::from("w-full items-center")))
+                            .indicator_class(Some(SharedString::from(
+                                "h-1 w-full rounded-full bg-muted",
+                            )))
+                            .range_class(Some(SharedString::from("h-full bg-muted-foreground")))
+                            .thumb_class(Some(SharedString::from(EFFORT_THUMB)))
+                            .accessibility_label(move || {
+                                let (s, c) = steps.get();
+                                let name = c.map(|c| {
+                                    if Some(&c.value) == default().as_ref() {
+                                        (mp.labels().effort_default)(c.label)
+                                    } else {
+                                        c.label
+                                    }
+                                });
+                                let _ = s;
+                                Some(
+                                    format!("{}: {}", mp.labels().effort, name.unwrap_or_default())
+                                        .into(),
+                                )
+                            })
+                            .on_change(move |v: &nsh_base::SliderValue| {
+                                let at = match *v {
+                                    nsh_base::SliderValue::Single(at)
+                                    | nsh_base::SliderValue::Range(at, _) => at,
+                                };
+                                choose(at.round().max(0.0) as usize)
+                            }),
+                    )
+                    // A dot at each step but the thumb's, filled up to it.
+                    .child(each(
+                        move || {
+                            let (at, last) = (index(), last());
+                            (0..=last)
+                                .filter(|i| *i != at && last > 0)
+                                .map(|i| (i, last, i < at))
+                                .collect::<Vec<_>>()
+                        },
+                        |d: &(usize, usize, bool)| *d,
+                        |d: ReadSignal<(usize, usize, bool)>, _| {
+                            let (i, last, filled) = untracked(|| d.get());
+                            view()
+                                .absolute()
+                                .accessible(false)
+                                .pointer_events(nsh_core::PointerEvents::None)
+                                .left(relative(i as f32 / last as f32))
+                                .top(relative(0.5))
+                                .ml(px(-3.0))
+                                .mt(px(-3.0))
+                                .size_1p5()
+                                .rounded_full()
+                                .style_with(move |s| {
+                                    if filled {
+                                        s.bg(color::muted_foreground())
+                                    } else {
+                                        s.bg(color::popover())
+                                            .border_1()
+                                            .border_color(color::subtle_foreground())
+                                    }
+                                })
+                        },
+                    ))
             }),
         )
         .child(when(
@@ -4716,7 +4793,7 @@ fn purpose_setting(
         .accessibility_label(move || Some(s.with(|s| s.label.clone())))
         .cover(Some(false))
         .offset(px(4.0))
-        .popup_class(Some(SharedString::from(SELECT_POPUP_CLASS)))
+        .popup_class(move || crate::popup::list_popup_class(SELECT_POPUP_CLASS))
         .list_class(Some(SharedString::from("p-1")))
         .item_class(Some(SharedString::from(SELECT_ITEM_CLASS)))
         .render_item(move |e: &nsh_base::SelectEntry| {

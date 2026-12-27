@@ -7,8 +7,7 @@ test("Open shows descriptions, one checked choice and aligned labels", async () 
   await app.waitFor("role:option");
   expect(app.texts()).toContain("Answers questions.");
   expect(app.texts()).toContain("Plans the work.");
-  // agentui's options are named by their words and chosen by aria-selected
-  //.
+  // agentui's options are named by their words and chosen by aria-selected.
   const ask = app.accessibility("role:option[Ask Answers questions.]");
   const plan = app.accessibility("role:option[Plan Plans the work.]");
   expect(ask?.selected).toBe(true);

@@ -128,6 +128,7 @@ pub fn register(registry: &mut Registry) {
         .register::<ui::CodeBlockFooter>()
         .register::<ui::CodeBlockHeader>()
         .register::<ui::CodeBlockLine>()
+        .register::<ui::CodeBlockRows>()
         .register::<ui::CodeBlockRest>()
         .register::<ui::CodeBlockTitle>()
         .register::<ui::CodeChunks>()
@@ -612,3 +613,4 @@ pub fn register(registry: &mut Registry) {
         .module::<helpers::StatusLabelTokens>()
         .module::<helpers::TextToneTokens>();
 }
+mod window;

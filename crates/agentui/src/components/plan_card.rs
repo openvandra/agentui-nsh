@@ -1,5 +1,5 @@
-//! PlanCard: agentui's `src/components/plan-card.tsx`, written by hand
-//!: a proposed
+//! PlanCard: agentui's `src/components/plan-card.tsx`, written by hand:
+//! a proposed
 //! plan in a card (its Markdown folded from twice its line limit, copy, the caller's
 //! actions, Implement and Revise), and once decided one quiet row that
 //! opens to it. Its icon, actions and meta are slots; whether the app

@@ -480,6 +480,26 @@ pub fn DiffFileContent(props: DiffFileContentProps) -> impl IntoElement {
     });
     let empty = move || props.file.with(|f| f.hunks.is_empty());
     let sm = move || sm_of(block);
+    let key = |r: &(SharedString, Row)| r.0.clone();
+    let draw = move |row: ReadSignal<(SharedString, Row)>, _| {
+        let is_hunk = row.with(|r| matches!(r.1, Row::Hunk(..)));
+        if is_hunk {
+            hunk_header(
+                block,
+                move || {
+                    row.with(|r| match &r.1 {
+                        Row::Hunk(t, _) => t.clone(),
+                        Row::Line(..) => SharedString::default(),
+                    })
+                },
+                move || row.with(|r| matches!(r.1, Row::Hunk(_, true))),
+            )
+            .style_with(move |s| if touch() { s.hidden() } else { s })
+            .into_element()
+        } else {
+            diff_line(block, row, gutter, sm, touch).into_element()
+        }
+    };
     crate::ui::code_block::code_block_content()
         .wrap(props.wrap)
         .style_with(move |s| if touch() { s.py_0() } else { s })
@@ -497,29 +517,35 @@ pub fn DiffFileContent(props: DiffFileContentProps) -> impl IntoElement {
                 || true,
             )
         }))
-        .child(each(
-            move || built.with(|b| b.rows.clone()),
-            |r: &(SharedString, Row)| r.0.clone(),
-            move |row, _| {
-                let is_hunk = row.with(|r| matches!(r.1, Row::Hunk(..)));
-                if is_hunk {
-                    hunk_header(
-                        block,
-                        move || {
-                            row.with(|r| match &r.1 {
-                                Row::Hunk(t, _) => t.clone(),
-                                Row::Line(..) => SharedString::default(),
-                            })
+        .child(
+            when(
+                move || built.with(|b| b.rows.len() > 64),
+                move || {
+                    crate::scroll::page_list(
+                        move || built.with(|b| b.rows.len()),
+                        move |at| {
+                            each(
+                                move || {
+                                    built.with(|b| {
+                                        b.rows
+                                            .get(at.index())
+                                            .cloned()
+                                            .into_iter()
+                                            .collect::<Vec<_>>()
+                                    })
+                                },
+                                key,
+                                draw,
+                            )
                         },
-                        move || row.with(|r| matches!(r.1, Row::Hunk(_, true))),
                     )
-                    .style_with(move |s| if touch() { s.hidden() } else { s })
-                    .into_element()
-                } else {
-                    diff_line(block, row, gutter, sm, touch).into_element()
-                }
-            },
-        ))
+                    .test_id("diff-rows")
+                    .h(px(360.))
+                    .estimated_item_size(px(18.))
+                },
+            )
+            .otherwise(move || each(move || built.with(|b| b.rows.clone()), key, draw)),
+        )
         .child(when(
             move || built.with(|b| b.rest.is_some()),
             move || {
@@ -698,15 +724,34 @@ fn hidden_match(
     None
 }
 
+/// Parse large raw patches off the render thread. Each new value invalidates
+/// the previous task, including when the caller supplies structured files.
+pub(super) fn parsed_files(
+    source: impl Fn() -> (SharedString, Option<Vec<DiffFile>>) + 'static,
+) -> Memo<Vec<DiffFile>> {
+    let files = signal(Vec::new());
+    effect(move || {
+        let (raw, explicit) = source();
+        if let Some(value) = explicit {
+            files.set(value);
+        } else if crate::window::large(&raw) {
+            crate::window::worker(
+                move |_| parse_unified_diff(&raw),
+                move |next| files.set(next),
+            );
+        } else {
+            files.set(parse_unified_diff(&raw));
+        }
+    });
+    computed(move || files.get())
+}
+
 /// agentui's `DiffBlock`: a diff in code blocks, one for each file: its
 /// name and what it adds and removes in the header, its hunks below.
 #[component]
 pub fn DiffBlock(props: DiffBlockProps) -> impl IntoElement {
     let find = crate::shell::fold::use_fold_match();
-    let files = computed(move || match props.files.get() {
-        Some(f) => f,
-        None => props.diff.with(|d| parse_unified_diff(d)),
-    });
+    let files = parsed_files(move || (props.diff.get(), props.files.get()));
     let reveal = computed(move || {
         let cut = props.lines.get()?;
         let found = find(props.find_id.get().as_deref())?;
@@ -965,169 +1010,193 @@ fn file_list(
     labels: impl Fn() -> DiffLabels + Copy + 'static,
     select: impl Fn(SharedString) + Copy + 'static,
 ) -> View {
-    view().flex_col().min_w_0().child(each(
-        files,
-        |f: &DiffFileSummary| f.key(),
-        move |file, index| {
-            let key = computed(move || file.with(|f| f.key()));
-            let is_current = move || current().is_some_and(|c| c == key.get());
-            let card = move || variant() == DiffFileListVariant::Card;
-            let name = computed(move || file.with(|f| f.name.clone()));
-            let slash = move || name.with(|n| n.rfind('/'));
-            let content = move |row: View| {
-                row.child(file_status(
-                    move || file.with(|f| f.status),
-                    move || labels().status,
-                    move || card() && coarse(),
-                ))
-                .child(
-                    text("")
-                        .flex_1()
-                        .min_w_0()
-                        .style_with(move |s| if wrap() { s } else { s.truncate() })
-                        .child(
-                            text(move || {
+    let items = computed(files);
+    let first = signal(0usize);
+    let count = move || items.with(Vec::len);
+    let start = move || first.get().min(count().saturating_sub(1) / 20 * 20);
+    let end = move || (start() + 20).min(count());
+    view()
+        .flex_col()
+        .min_w_0()
+        .child(when(
+            move || count() > 20,
+            move || {
+                crate::window::controls(
+                    "diff-files",
+                    move || start() > 0,
+                    move || end() < count(),
+                    move || first.set(start().saturating_sub(20)),
+                    move || first.set(end()),
+                    move || format!("{}–{} / {}", start() + 1, end(), count()),
+                )
+            },
+        ))
+        .child(each(
+            move || items.with(|f| f[start()..end()].to_vec()),
+            |f: &DiffFileSummary| f.key(),
+            move |file, index| {
+                let key = computed(move || file.with(|f| f.key()));
+                let is_current = move || current().is_some_and(|c| c == key.get());
+                let card = move || variant() == DiffFileListVariant::Card;
+                let name = computed(move || file.with(|f| f.name.clone()));
+                let slash = move || name.with(|n| n.rfind('/'));
+                let content = move |row: View| {
+                    row.child(file_status(
+                        move || file.with(|f| f.status),
+                        move || labels().status,
+                        move || card() && coarse(),
+                    ))
+                    .child(
+                        text("")
+                            .flex_1()
+                            .min_w_0()
+                            .style_with(move |s| if wrap() { s } else { s.truncate() })
+                            .child(
+                                text(move || {
+                                    name.with(|n| {
+                                        SharedString::from(
+                                            n[..slash().map_or(0, |i| i + 1)].to_string(),
+                                        )
+                                    })
+                                })
+                                .style_with(move |s| {
+                                    s.text_color(if is_current() && !coarse() {
+                                        color::muted_foreground()
+                                    } else {
+                                        color::subtle_foreground()
+                                    })
+                                }),
+                            )
+                            .child(text(move || {
                                 name.with(|n| {
                                     SharedString::from(
-                                        n[..slash().map_or(0, |i| i + 1)].to_string(),
+                                        n[slash().map_or(0, |i| i + 1)..].to_string(),
                                     )
                                 })
+                            })),
+                    )
+                    .child(
+                        text(move || {
+                            file.with(|f| match (f.added, f.removed) {
+                                (Some(a), Some(r)) => SharedString::from(format!("+{a} −{r}")),
+                                _ => SharedString::default(),
                             })
-                            .style_with(move |s| {
-                                s.text_color(if is_current() && !coarse() {
-                                    color::muted_foreground()
-                                } else {
-                                    color::subtle_foreground()
-                                })
-                            }),
-                        )
-                        .child(text(move || {
-                            name.with(|n| {
-                                SharedString::from(n[slash().map_or(0, |i| i + 1)..].to_string())
-                            })
-                        })),
-                )
-                .child(
-                    text(move || {
-                        file.with(|f| match (f.added, f.removed) {
-                            (Some(a), Some(r)) => SharedString::from(format!("+{a} −{r}")),
-                            _ => SharedString::default(),
                         })
-                    })
-                    .flex_shrink_0()
-                    .tabular_nums()
-                    .style_with(move |s| {
-                        let s = if coarse() {
-                            s.text_size(px(number::text_2sm()))
-                                .line_height(LineHeight::Points(px(number::leading_2sm())))
-                        } else {
-                            s.text_size(px(number::text_2xs()))
-                                .line_height(LineHeight::Points(px(number::leading_2xs())))
-                        };
-                        let s = s.text_color(if is_current() {
-                            color::muted_foreground()
-                        } else {
-                            color::subtle_foreground()
-                        });
-                        if file.with(|f| f.added.is_some() && f.removed.is_some()) {
-                            s
-                        } else {
-                            s.hidden()
-                        }
-                    }),
-                )
-            };
-            let row_style = move |s: StyleRefinement| {
-                let s = s
-                    .flex_row()
-                    .w_full()
-                    .min_w_0()
-                    .gap_2()
-                    .text_size(px(number::text_2sm()))
-                    .line_height(LineHeight::Points(px(number::leading_2sm())))
-                    .text_color(if is_current() || coarse() {
-                        color::foreground()
-                    } else {
-                        color::muted_foreground()
-                    });
-                let s = if wrap() {
-                    s.items_start().py_1()
-                } else {
-                    s.items_center()
+                        .flex_shrink_0()
+                        .tabular_nums()
+                        .style_with(move |s| {
+                            let s = if coarse() {
+                                s.text_size(px(number::text_2sm()))
+                                    .line_height(LineHeight::Points(px(number::leading_2sm())))
+                            } else {
+                                s.text_size(px(number::text_2xs()))
+                                    .line_height(LineHeight::Points(px(number::leading_2xs())))
+                            };
+                            let s = s.text_color(if is_current() {
+                                color::muted_foreground()
+                            } else {
+                                color::subtle_foreground()
+                            });
+                            if file.with(|f| f.added.is_some() && f.removed.is_some()) {
+                                s
+                            } else {
+                                s.hidden()
+                            }
+                        }),
+                    )
                 };
-                if card() {
-                    let s = if coarse() {
-                        s.min_h_12().px_4()
+                let row_style = move |s: StyleRefinement| {
+                    let s = s
+                        .flex_row()
+                        .w_full()
+                        .min_w_0()
+                        .gap_2()
+                        .text_size(px(number::text_2sm()))
+                        .line_height(LineHeight::Points(px(number::leading_2sm())))
+                        .text_color(if is_current() || coarse() {
+                            color::foreground()
+                        } else {
+                            color::muted_foreground()
+                        });
+                    let s = if wrap() {
+                        s.items_start().py_1()
                     } else {
-                        s.min_h_9().px_3()
+                        s.items_center()
                     };
-                    let s = if coarse() && index.get() > 0 {
-                        s.border_t(px(1.0)).border_color(color::border())
+                    if card() {
+                        let s = if coarse() {
+                            s.min_h_12().px_4()
+                        } else {
+                            s.min_h_9().px_3()
+                        };
+                        let s = if coarse() && index.get() > 0 {
+                            s.border_t(px(1.0)).border_color(color::border())
+                        } else {
+                            s
+                        };
+                        if is_current() {
+                            s.bg(color::sidebar())
+                                .shadow(mark_start())
+                                .dark(|s| s.bg(color::muted().opacity(0.5)))
+                        } else {
+                            s
+                        }
                     } else {
-                        s
-                    };
-                    if is_current() {
+                        let s = if coarse() { s.min_h_12() } else { s.min_h_8() };
+                        let s = s.px_2().rounded(px(number::radius_md()));
+                        if is_current() {
+                            s.bg(color::muted())
+                        } else {
+                            s
+                        }
+                    }
+                };
+                let hover = move |s: StyleRefinement| {
+                    let s = s.text_color(color::foreground());
+                    if card() {
                         s.bg(color::sidebar())
-                            .shadow(mark_start())
                             .dark(|s| s.bg(color::muted().opacity(0.5)))
                     } else {
-                        s
-                    }
-                } else {
-                    let s = if coarse() { s.min_h_12() } else { s.min_h_8() };
-                    let s = s.px_2().rounded(px(number::radius_md()));
-                    if is_current() {
                         s.bg(color::muted())
-                    } else {
-                        s
                     }
-                }
-            };
-            let hover = move |s: StyleRefinement| {
-                let s = s.text_color(color::foreground());
-                if card() {
-                    s.bg(color::sidebar())
-                        .dark(|s| s.bg(color::muted().opacity(0.5)))
-                } else {
-                    s.bg(color::muted())
-                }
-            };
-            view().min_w_0().child(
-                when(pressable, move || {
-                    // Named as agentui's row reads: its status's words (the letter is
-                    // hidden), its path, its counts.
-                    let spoken = move || {
-                        file.with(|f| {
-                            let mut said = format!("{} {}", (labels().status)(f.status), f.name);
-                            if let (Some(a), Some(r)) = (f.added, f.removed) {
-                                said.push_str(&format!(" +{a} −{r}"));
-                            }
-                            Some(SharedString::from(said))
-                        })
-                    };
-                    nsh_base::button()
-                        .accessibility_label(spoken)
-                        .selected(is_current)
-                        .on_press(move || select(key.get_untracked()))
-                        .outline_none()
-                        .style_with(row_style)
-                        .hover(move |s| s.style_with(hover))
-                        .focus_visible(|s| {
-                            s.ring(px(3.0))
-                                .style_with(|s| s.ring_color(color::ring().opacity(0.5)))
-                        })
-                        .child(content(
-                            view().flex_row().flex_1().min_w_0().gap_2().items_center(),
-                        ))
-                })
-                .otherwise(move || {
-                    content(view().style_with(row_style).hover(move |s| {
-                        s.style_with(move |s| if card() || !card() { hover(s) } else { s })
-                    }))
-                }),
-            )
-        },
-    ))
+                };
+                view().min_w_0().child(
+                    when(pressable, move || {
+                        // Named as agentui's row reads: its status's words (the letter is
+                        // hidden), its path, its counts.
+                        let spoken = move || {
+                            file.with(|f| {
+                                let mut said =
+                                    format!("{} {}", (labels().status)(f.status), f.name);
+                                if let (Some(a), Some(r)) = (f.added, f.removed) {
+                                    said.push_str(&format!(" +{a} −{r}"));
+                                }
+                                Some(SharedString::from(said))
+                            })
+                        };
+                        nsh_base::button()
+                            .accessibility_label(spoken)
+                            .selected(is_current)
+                            .on_press(move || select(key.get_untracked()))
+                            .outline_none()
+                            .style_with(row_style)
+                            .hover(move |s| s.style_with(hover))
+                            .focus_visible(|s| {
+                                s.ring(px(3.0))
+                                    .style_with(|s| s.ring_color(color::ring().opacity(0.5)))
+                            })
+                            .child(content(
+                                view().flex_row().flex_1().min_w_0().gap_2().items_center(),
+                            ))
+                    })
+                    .otherwise(move || {
+                        content(view().style_with(row_style).hover(move |s| {
+                            s.style_with(move |s| if card() || !card() { hover(s) } else { s })
+                        }))
+                    }),
+                )
+            },
+        ))
 }
 
 /// `shadow-mark-start`: a 1.5-point bar of the foreground at a row's start.

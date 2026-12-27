@@ -8,9 +8,13 @@ phoneTest("Phone places row menus below their action and closes navigation after
   const app = await open("fixtures/shell-phone-flow.tsx", { platform: "ios", width: 390, height: 844 });
   expect(app.count("role:navigation[Projects and conversations]")).toBe(0);
   await app.press("role:button[Toggle Sidebar]");
-  const more = app.layout("role:button[More for A quick question]")!;
-  await app.press("role:button[More for A quick question]");
-  expect(app.layout("role:menu")!.y).toBeGreaterThanOrEqual(more.y + more.height);
+  const row = app.layout("id:sidebar-row:question")!;
+  expect(app.count("role:button[More for A quick question]")).toBe(0);
+  await app.longPress("id:sidebar-title:question");
+  await app.waitFor("id:sidebar-menu-title:question");
+  expect(app.count("role:menuitem[Rename]")).toBe(1);
+  // The 24-point menu anchor is centered vertically on the row.
+  expect(app.layout("role:menu")!.y).toBeGreaterThanOrEqual(row.y + row.height / 2 + 12);
   await app.keyboard.press("escape");
   await app.wait(250);
   await app.press("role:link[A quick question Unread]");

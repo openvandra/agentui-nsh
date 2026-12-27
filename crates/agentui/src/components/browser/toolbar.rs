@@ -24,7 +24,7 @@ use super::model::{
     BrowserContentKind, BrowserLabels, BrowserPage, BrowserStart, BrowserStartAction,
     BrowserStartLink, BrowserTab, default_page_icon, split_address_display,
 };
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     components::{
         browser_web::{BrowserWebView, browser_address_status, browser_web_tools},
@@ -639,7 +639,7 @@ pub fn StartPage(props: StartPageProps, cx: Scope<StartPageEvent>) -> impl IntoE
         }
     };
 
-    scroll()
+    page_scroll()
         .flex_1()
         .min_h_0()
         .on_layout(move |b: &Bounds<Points>| {

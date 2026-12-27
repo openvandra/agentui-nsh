@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.1.42
+
+- AgentApp lays itself out for a foldable iPhone. Open, the sidebar and the
+  main area are each on a half of the inner screen, with nothing on the fold,
+  and both keep clear of what the system has at the sides. Folded, it is a
+  phone's layout. Nothing is mounted again as the phone opens,
+  bends, turns or closes, so drafts, scroll positions and open menus stay.
+  Other iPhones, Android phones, iPads and desktops are not affected.
+- On an iPhone the app, its drawers, sheets, dialogs, pages, menus and toasts
+  keep clear of what the system has at the left and right: the column of a
+  foldable's screens, folded too, and the camera and round corners of an
+  iPhone on its side. Drawers, menus and pages that cover the screen still
+  colour it to the edge. An upright iPhone, Android phones, iPads and desktops
+  are as before.
+- AgentApp lays itself out beside a bar the host has at the screen's end, as
+  agentui's does (`shellBar`, `minMainWidthBesideSidebar`; port-only,
+  `shellBottom`): the iPhone Duo's column of buttons. Folded, the sidebar fills
+  the page and comes from the end, the header has no button for it, and a page
+  with no title has no row for one. Open, the phone has the titlebar, the
+  sidebar at a width of its own and the main area as a card, not a half each.
+  The page goes on to the screen's foot, where the composer ends with the bar.
+  `sheetOpen`, `onSheetOpenChange` and `onSidebarSheetChange` (port-only) let
+  the bar's button open and close the sidebar, a sheet or beside the main area
+  as `onSidebarSheetChange` says, and AgentAppHeader's `sidebarButton`
+  (port-only) keeps a button in the header on a page whose sidebar the bar's
+  does not open. Without `shellBar` nothing changes.
+- On touch screens, holding a sidebar row, its button, or its title opens one
+  menu with the row's full title at the top, and the per-row More button is
+  hidden so long titles have room. Desktop rows retain both the More button and
+  secondary-click menu entry points; tapping a row and toggling a group remain
+  separate actions.
+- Conversation search brings matches inside long folded Markdown code blocks
+  (including open fences at the end of a streaming reply) into view and
+  highlights them even when the enclosing virtualized `MessageScroller` row has
+  not yet been mounted.
+- **Breaking for Rust apps** that match every `AgentAppEvent` or construct
+  complete struct literals for `Layout`, `LayoutInput`, `AppConversation`,
+  `AgentAppSidebarLabels`, or `MessageScrollerState`:
+  - `AgentAppEvent` adds `SheetOpenChange` and `SidebarSheetChange`.
+  - `Layout` adds `sides`, `shell_bar`, and `shell_bottom`, and `LayoutInput`
+    adds `min_main_beside`.
+  - `AppConversation` adds `completed`, `AgentAppSidebarLabels` adds
+    `completed_children`, and `MessageScrollerState` adds `viewport_height` and
+    `underfilled`.
+  Add a `_` arm or populate the new fields (or use `..Default::default()`). TSX
+  apps and Rust apps that use `agent_app()` need no change.
+- A press beside a dialog that fills the screen, on what shows at its sides,
+  no longer closes it: that is the dialog's own ground, kept clear for the
+  system. It closes by its buttons, as before; a dialog with the page showing
+  round it still closes by a press there.
+- VoiceOver on iOS reaches the buttons in a Composer's toolbar, Send among
+  them, and in an InputGroupAddon. Each row took presses of its own, so the
+  system had it as one element and its buttons were hidden. What a finger can
+  press is unchanged.
+- AgentAppPage's footer is at the page's foot from the first frame on a page of
+  many views. It was left at the page's end, cut by the viewport, until the
+  next layout or scroll: a composer there showed only its top.
+- AgentAppDock goes under a horizontal fold as soon as the phone bends. It
+  stayed where it was until something else laid it out again.
+- Input and Textarea show their placeholder in `muted-foreground`, as
+  agentui's do. It was the platform's own color, which on Android in dark
+  could hardly be seen.
+- Phone Popover sheets pad their bottom by the bottom safe area plus 12pt, as
+  agentui's `phoneSheetPopup` (`pb-safe`) and nsh-base's `Sheet` keyboard lift
+  expect. Without it, the sheet's bottom row sat over the home indicator and
+  under the top of the software keyboard on iOS.
+- On phones, opening a Composer's tools or options sheet dismisses the software
+  keyboard before presenting the sheet so closing the sheet (or a picker opened
+  from it) does not pop the keyboard back up on iOS, matching web behavior.
+
 ## 0.1.41
 
 First public release of `agentui-nsh`, licensed under the MIT License (see

@@ -1,5 +1,5 @@
-//! Clamp: agentui's `src/components/clamp.tsx`, written by hand (tools/tsx2rs
-//!, "The turn's family by hand"): long content cut to a
+//! Clamp: agentui's `src/components/clamp.tsx`, written by hand: long
+//! content cut to a
 //! number of lines over a "Show all" button and its length.
 // tsx2rs-override: src/components/clamp.tsx#Clamp
 // source-sha256: 93796932fed4a0261e665637a40b1eeff972633e1ff06d14280c9f2e869f72f5

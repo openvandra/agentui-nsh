@@ -5,7 +5,8 @@
 //! headless iOS engine 820 points wide stays a phone to Rust while the
 //! test's JS sees a tablet; a TSX face passes the idiom it sees on, the
 //! part gives it to what it holds ([`see_idiom`]), and they read it here.
-//! Generated modules import these in place of the prelude's.
+//! Generated modules import these in place of the prelude's; the ones that lay
+//! out the app's shell import [`shell`]'s `idiom()`, which follows the window.
 
 use nsh_core::{element::Idiom, prelude::*};
 
@@ -24,6 +25,37 @@ pub fn is_desktop() -> bool {
     match use_context::<SeenIdiom>() {
         Some(s) => s.0 == Idiom::Desktop,
         None => nsh_core::prelude::is_desktop(),
+    }
+}
+
+/// The idiom the app's shell lays out for: the sidebar, the header, the main
+/// area. What a finger or a popup needs stays [`idiom`]'s.
+pub mod shell {
+    use nsh_core::{
+        element::Idiom,
+        platform::{Os, SizeClass},
+        prelude::*,
+    };
+
+    /// Where agentui's layout is no longer a phone's (`useIsMobile`), in points.
+    const WIDE: f32 = 640.0;
+
+    /// [`super::idiom`], but a tablet's while an iPhone's window is as roomy
+    /// as one: a foldable's inner screen, regular both ways. An iPhone on
+    /// its side is compact in height and stays a phone. Reactive: the screen
+    /// changes as the phone opens, closes and turns.
+    pub fn idiom() -> Idiom {
+        let device = super::idiom();
+        if device == Idiom::Phone
+            && os() == Os::Ios
+            && window().width.0 >= WIDE
+            && horizontal_size_class() == SizeClass::Regular
+            && vertical_size_class() == SizeClass::Regular
+        {
+            Idiom::Pad
+        } else {
+            device
+        }
     }
 }
 

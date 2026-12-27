@@ -286,15 +286,32 @@ pub(super) async fn resolve_image_data_uri(src: &str) -> Option<String> {
             return None;
         }
         let mime = image_mime(&resp.body, resp.header("content-type"), trimmed)?;
-        return Some(crate::viewers::raster::data_uri(mime, &resp.body));
+        return nsh_core::element::blocking(move || {
+            crate::viewers::raster::data_uri(mime, &resp.body)
+        })
+        .await
+        .ok();
     }
-    let path = trimmed.strip_prefix("file://").unwrap_or(trimmed);
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.is_empty() || bytes.len() > MAX_COPY_IMAGE_BYTES {
-        return None;
-    }
-    let mime = image_mime(&bytes, None, path)?;
-    Some(crate::viewers::raster::data_uri(mime, &bytes))
+    let path = trimmed
+        .strip_prefix("file://")
+        .unwrap_or(trimmed)
+        .to_owned();
+    nsh_core::element::blocking(move || {
+        use std::io::Read;
+        let file = std::fs::File::open(&path).ok()?;
+        let mut bytes = Vec::new();
+        file.take(MAX_COPY_IMAGE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.is_empty() || bytes.len() > MAX_COPY_IMAGE_BYTES {
+            return None;
+        }
+        let mime = image_mime(&bytes, None, &path)?;
+        Some(crate::viewers::raster::data_uri(mime, &bytes))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Fetches a non-`data:` image source into a base64 `data:` URI and writes it

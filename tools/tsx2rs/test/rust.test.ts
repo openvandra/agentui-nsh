@@ -14,7 +14,7 @@ import { agentuiTarget } from "../src/packs/agentui/target.ts";
 import { shadcnPack } from "../src/packs/shadcn/index.ts";
 import { agentuiRoot, skipTs } from "./setup.ts";
 
-const names = ["separator", "button-group", "label", "field", "trace", "button", "tooltip", "dropdown-menu", "empty", "input", "textarea", "input-group"];
+const names = ["separator", "button-group", "label", "field", "trace", "button", "tooltip", "dropdown-menu", "empty", "input", "textarea", "input-group", "sidebar"];
 const files = [...names.map((n) => `src/components/ui/${n}.tsx`), "src/components/ui/attachment.tsx", "src/components/viewer.tsx", "src/components/qr-code.tsx"];
 
 test("a gap's placeholder panics behind `if true`, leaving the code after it reachable", () => {
@@ -57,6 +57,9 @@ describe("back end on agentui", { skip: skipTs || (!agentuiRoot && "no agentui c
     assert.match(textarea, /use crate::\{[^}]*platform::idiom/);
     const label = emitFile(irs.get("src/components/ui/label.tsx")!, target).rust;
     assert.doesNotMatch(label, /platform::/);
+    // The shell's follows the window: a foldable phone's inner screen is a tablet's.
+    const sidebar = emitFile(irs.get("src/components/ui/sidebar.tsx")!, target).rust;
+    assert.match(sidebar, /use crate::\{[^}]*platform::shell::idiom/);
   });
 
   test("a hint's content goes whole to a component made with it, which places it one by one", () => {
@@ -126,8 +129,9 @@ describe("back end on agentui", { skip: skipTs || (!agentuiRoot && "no agentui c
     assert.match(r.rust, /crate::viewers::zoom::next_zoom\(props\.zoom\.get\(\), 1\.0, props\.min\.get\(\), props\.max\.get\(\)\)/);
     assert.ok(r.rust.includes("crate::js::number(&v.clone())"));
     assert.ok(r.rust.includes("|it: &f64| it.to_bits()"));
-    // A menu's Trigger beside an sr-only `<output>`: the held menu and the output in a row.
-    assert.match(r.rust, /view\(\)\.flex_row\(\)\.items_center\(\)\.child\([\w:]*dropdown_menu::dropdown_menu\(\)/);
+    // A menu's Trigger beside an sr-only `<output>` that says what the trigger is named: the held menu
+    // in a row that is the live region, the output not said again.
+    assert.match(r.rust, /view\(\)\.flex_row\(\)\.items_center\(\)\.accessibility_live_region\(\|\| nsh_core::LiveRegion::Polite\)\.child\([\w:]*dropdown_menu::dropdown_menu\(\)/);
     // `Partial<Pick<ViewerLabels, ..>>`: the labels struct.
     assert.match(r.rust, /pub struct ViewerZoomProps[^]*?pub labels: Prop<ViewerLabels>,/);
     // `status !== undefined && status !== null`: the test alone.

@@ -19,7 +19,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::{
     node::Content,
     theme::{color, number},
@@ -1111,12 +1111,15 @@ pub fn BrowserRemotePage(
             }
             remote_select(select, scale, labels, send)
         }))
-        .child(dynamic(move || {
-            let Some(dialog) = remote.with(|r| r.dialog.clone()) else {
-                return view().hidden().into_element();
-            };
-            remote_dialog(dialog, page_says, labels, send)
-        }))
+        .child({
+            let current_dialog = computed(move || remote.with(|r| r.dialog.clone()));
+            dynamic(move || {
+                let Some(dialog) = current_dialog.get() else {
+                    return view().hidden().into_element();
+                };
+                remote_dialog(dialog, page_says, labels, send)
+            })
+        })
 }
 
 fn surface_key(f: &BrowserRemoteFrame) -> Option<SharedString> {
@@ -1186,7 +1189,7 @@ fn remote_select(
                 .on_press_outside(move |_: &Point<Points>| answer(None))
                 .on_cancel(move || answer(None))
                 .child(
-                    scroll()
+                    page_scroll()
                         .test_id("browser-remote-select")
                         .p_1()
                         .ring(px(1.0))
@@ -1314,10 +1317,12 @@ fn remote_dialog(
     send: impl Fn(BrowserRemoteInput) + Copy + 'static,
 ) -> AnyElement {
     let answered = stored(false);
+    let open = signal(true);
     let kind = dialog.r#type;
     let leaving = kind == BrowserRemoteDialogType::BeforeUnload;
     let text_now = signal(dialog.default_text.clone().unwrap_or_default());
     let answer = move |accept: bool| {
+        open.set(false);
         if answered.replace(true) {
             return;
         }
@@ -1331,11 +1336,11 @@ fn remote_dialog(
     let message = dialog.message.clone();
     let field_label = dialog.message.clone();
     alert_dialog()
-        .open(Some(true))
+        .open(move || Some(open.get()))
         .size(AlertDialogSize::Sm)
         .test_id(Some(SharedString::from("browser-remote-dialog")))
-        .on_open_change(move |open: &bool| {
-            if !*open {
+        .on_open_change(move |next: &bool| {
+            if !*next {
                 answer(false)
             }
         })

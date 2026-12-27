@@ -45,8 +45,7 @@ export function ToolMenu({ children }: { children?: ReactNode }) {
   return <div className="flex flex-col gap-1">{children}</div>;
 }
 
-/** An app's slot among other children given to another component (, "A slot among
- * another component's children"). */
+/** An app's slot among other children given to another component. */
 export function ToolMore({ menu, count }: { menu?: ReactNode; count: number }) {
   return (
     <ToolMenu>

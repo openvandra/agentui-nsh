@@ -1,8 +1,8 @@
 //! Whether a line of text is cut short (agentui's `scrollWidth >
 //! clientWidth` on a one-line, truncated element): the text's width on
 //! one line in its font, by the platform's text engine, against the width
-//! its element was laid out at. ConnectionTarget's address (tools/tsx2rs
-//!, "Connection") calls it from its code's `on_layout`.
+//! its element was laid out at. ConnectionTarget's address calls it from
+//! its code's `on_layout`.
 
 use nsh_core::element::measure_text;
 

@@ -168,7 +168,7 @@ pub fn Combobox(props: ComboboxProps, cx: Scope<ComboboxEvent>) -> impl IntoElem
         .accessibility_label(move || props.accessibility_label.get().or_else(|| labelled.get()))
         .input_test_id(props.input_test_id)
         .offset(px(6.0))
-        .popup_class(Some(SharedString::from(COMBOBOX_POPUP_CLASS)))
+        .popup_class(move || crate::popup::list_popup_class(COMBOBOX_POPUP_CLASS))
         .list_class(Some(SharedString::from("max-h-[252px] p-1")))
         .item_class(move || {
             Some(SharedString::from(

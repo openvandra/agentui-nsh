@@ -28,7 +28,7 @@ use crate::components::markdown::{
 use crate::components::message_outline::{OutlineHeading, message_outline};
 use crate::func::Func;
 use crate::popup::{ModalLook, ModalPlace, Naming, PopupParts};
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::theme::{color, number};
 use crate::ui::button::{ButtonSize, ButtonVariant, button};
 use crate::ui::icon::{IconName, IconTone, glyph_stroked};
@@ -498,7 +498,7 @@ fn reader(
         } else {
             MarkdownProseSize::Reader
         };
-        scroll()
+        page_scroll()
             .element_ref(&scroller_ref)
             .flex_1()
             .min_w_0()

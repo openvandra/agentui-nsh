@@ -1,5 +1,5 @@
-//! VirtualGrid: agentui's `src/components/virtual-grid.tsx`, written by hand
-//!: items in as many
+//! VirtualGrid: agentui's `src/components/virtual-grid.tsx`, written by hand:
+//! items in as many
 //! columns as fit (down to one that divides 12), only those near the view
 //! made, in a grid of rows or masonry, wide items on rows of their own.
 //! agentui's layout is kept as it is: each item placed at a rect worked out
@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use nsh_core::prelude::*;
 
 /// agentui's `layout`.
@@ -784,7 +784,7 @@ pub fn VirtualGrid(props: VirtualGridProps, cx: Scope<VirtualGridEvent>) -> impl
             }))
     };
 
-    scroll()
+    page_scroll()
         .element_ref(&viewport)
         .when_some(props.test_id.get_untracked(), |s, id| s.test_id(&id))
         .optional_label(move || props.label.get())

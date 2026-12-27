@@ -97,17 +97,28 @@ enum Json<'a> {
     Object(Vec<(&'a str, Json<'a>)>),
 }
 
-fn parse_json(s: &str) -> Option<Json<'_>> {
-    fn ws(s: &str, at: &mut usize) {
+fn parse_json<'a>(s: &'a str, cancel: Option<&crate::window::Cancel>) -> Option<Json<'a>> {
+    fn interrupted(at: usize, cancel: Option<&crate::window::Cancel>) -> bool {
+        at & 4095 < 2 && cancel.is_some_and(crate::window::Cancel::stopped)
+    }
+    fn ws(s: &str, at: &mut usize, cancel: Option<&crate::window::Cancel>) -> Option<()> {
         while s
             .as_bytes()
             .get(*at)
             .is_some_and(|b| b" \t\r\n".contains(b))
         {
+            if interrupted(*at, cancel) {
+                return None;
+            }
             *at += 1;
         }
+        Some(())
     }
-    fn string<'a>(s: &'a str, at: &mut usize) -> Option<&'a str> {
+    fn string<'a>(
+        s: &'a str,
+        at: &mut usize,
+        cancel: Option<&crate::window::Cancel>,
+    ) -> Option<&'a str> {
         let b = s.as_bytes();
         if b.get(*at) != Some(&b'"') {
             return None;
@@ -115,6 +126,9 @@ fn parse_json(s: &str) -> Option<Json<'_>> {
         let start = *at;
         *at += 1;
         while let Some(&c) = b.get(*at) {
+            if interrupted(*at, cancel) {
+                return None;
+            }
             match c {
                 b'\\' => *at += 2,
                 b'"' => {
@@ -127,26 +141,34 @@ fn parse_json(s: &str) -> Option<Json<'_>> {
         }
         None
     }
-    fn value<'a>(s: &'a str, at: &mut usize) -> Option<Json<'a>> {
-        ws(s, at);
+    fn value<'a>(
+        s: &'a str,
+        at: &mut usize,
+        depth: usize,
+        cancel: Option<&crate::window::Cancel>,
+    ) -> Option<Json<'a>> {
+        if depth > 128 || cancel.is_some_and(crate::window::Cancel::stopped) {
+            return None;
+        }
+        ws(s, at, cancel)?;
         let b = s.as_bytes();
         match *b.get(*at)? {
             b'{' => {
                 *at += 1;
                 let mut fields = Vec::new();
-                ws(s, at);
+                ws(s, at, cancel)?;
                 if b.get(*at) == Some(&b'}') {
                     *at += 1;
                     return Some(Json::Object(fields));
                 }
                 loop {
-                    ws(s, at);
-                    let key = string(s, at)?;
-                    ws(s, at);
+                    ws(s, at, cancel)?;
+                    let key = string(s, at, cancel)?;
+                    ws(s, at, cancel)?;
                     (b.get(*at) == Some(&b':')).then_some(())?;
                     *at += 1;
-                    fields.push((key, value(s, at)?));
-                    ws(s, at);
+                    fields.push((key, value(s, at, depth + 1, cancel)?));
+                    ws(s, at, cancel)?;
                     match b.get(*at)? {
                         b',' => *at += 1,
                         b'}' => {
@@ -160,14 +182,14 @@ fn parse_json(s: &str) -> Option<Json<'_>> {
             b'[' => {
                 *at += 1;
                 let mut items = Vec::new();
-                ws(s, at);
+                ws(s, at, cancel)?;
                 if b.get(*at) == Some(&b']') {
                     *at += 1;
                     return Some(Json::List(items));
                 }
                 loop {
-                    items.push(value(s, at)?);
-                    ws(s, at);
+                    items.push(value(s, at, depth + 1, cancel)?);
+                    ws(s, at, cancel)?;
                     match b.get(*at)? {
                         b',' => *at += 1,
                         b']' => {
@@ -178,13 +200,16 @@ fn parse_json(s: &str) -> Option<Json<'_>> {
                     }
                 }
             }
-            b'"' => string(s, at).map(Json::Atom),
+            b'"' => string(s, at, cancel).map(Json::Atom),
             _ => {
                 let start = *at;
                 while b
                     .get(*at)
                     .is_some_and(|c| c.is_ascii_alphanumeric() || b"+-.".contains(c))
                 {
+                    if interrupted(*at, cancel) {
+                        return None;
+                    }
                     *at += 1;
                 }
                 let atom = &s[start..*at];
@@ -198,12 +223,20 @@ fn parse_json(s: &str) -> Option<Json<'_>> {
         }
     }
     let mut at = 0;
-    let v = value(s, &mut at)?;
-    ws(s, &mut at);
+    let v = value(s, &mut at, 0, cancel)?;
+    ws(s, &mut at, cancel)?;
     (at == s.len()).then_some(v)
 }
 
-fn write_json(v: &Json, depth: usize, out: &mut String) {
+fn write_json(
+    v: &Json,
+    depth: usize,
+    out: &mut String,
+    cancel: Option<&crate::window::Cancel>,
+) -> Option<()> {
+    if out.len() > 32 * 1024 * 1024 || cancel.is_some_and(crate::window::Cancel::stopped) {
+        return None;
+    }
     let pad = |d: usize, out: &mut String| out.push_str(&"  ".repeat(d));
     match v {
         Json::Atom(a) => out.push_str(a),
@@ -213,7 +246,7 @@ fn write_json(v: &Json, depth: usize, out: &mut String) {
             out.push_str("[\n");
             for (i, item) in items.iter().enumerate() {
                 pad(depth + 1, out);
-                write_json(item, depth + 1, out);
+                write_json(item, depth + 1, out, cancel)?;
                 out.push_str(if i + 1 < items.len() { ",\n" } else { "\n" });
             }
             pad(depth, out);
@@ -225,21 +258,26 @@ fn write_json(v: &Json, depth: usize, out: &mut String) {
                 pad(depth + 1, out);
                 out.push_str(k);
                 out.push_str(": ");
-                write_json(item, depth + 1, out);
+                write_json(item, depth + 1, out, cancel)?;
                 out.push_str(if i + 1 < fields.len() { ",\n" } else { "\n" });
             }
             pad(depth, out);
             out.push('}');
         }
     }
+    Some(())
 }
 
 /// agentui's `formatJson`: JSON indented by two when it parses and is not
 /// so already; else none.
 pub fn format_json(code: &str) -> Option<String> {
-    let v = parse_json(code)?;
+    format_checked(code, None)
+}
+
+pub(super) fn format_checked(code: &str, cancel: Option<&crate::window::Cancel>) -> Option<String> {
+    let v = parse_json(code, cancel)?;
     let mut out = String::new();
-    write_json(&v, 0, &mut out);
+    write_json(&v, 0, &mut out, cancel)?;
     (out != code.trim_end()).then_some(out)
 }
 
@@ -595,14 +633,31 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
                 .unwrap_or_default()
         })
     });
-    let pretty = computed(move || {
-        let l = lang.get();
-        is_json(&l)
-            .then(|| props.code.with(|c| format_json(c)))
-            .flatten()
-            .map(SharedString::from)
-    });
     let own_formatted = signal(untracked(|| props.default_formatted.get()));
+    let pretty = signal(None::<SharedString>);
+    let can_format = signal(false);
+    effect(move || {
+        let raw = props.code.get();
+        pretty.set(None);
+        if !is_json(&lang.get()) {
+            can_format.set(false);
+        } else if raw.len() <= 8192 {
+            let next = format_json(&raw);
+            can_format.set(next.is_some());
+            pretty.set(next.map(SharedString::from));
+        } else {
+            can_format.set(true);
+            if own_formatted.get() {
+                crate::window::worker(
+                    move |cancel| format_checked(&raw, Some(cancel)).map(SharedString::from),
+                    move |next| {
+                        can_format.set(next.is_some());
+                        pretty.set(next);
+                    },
+                );
+            }
+        }
+    });
     let formatted = move || own_formatted.get() && pretty.with(Option::is_some);
     let text_of = computed(move || {
         if formatted() {
@@ -611,59 +666,82 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
             props.code.get()
         }
     });
-    // Its lines, a last newline dropped.
-    let lines = computed(move || {
-        text_of.with(|t| {
-            t.strip_suffix('\n')
-                .unwrap_or(t)
-                .split('\n')
-                .map(|l| SharedString::from(l.to_string()))
-                .collect::<Vec<_>>()
-        })
+    use super::source_index::{Index, index};
+    let file = signal(std::sync::Arc::new(Index::default()));
+    let display = signal(SharedString::default());
+    effect(move || {
+        let source = text_of.get();
+        if source.len() <= 8192 {
+            file.set(std::sync::Arc::new(index(&source, None)));
+            display.set(source);
+        } else {
+            // Keep a single global coordinate space for the editor, search
+            // ranges, line variants and highlighting, regardless of file size.
+            display.set(SharedString::default());
+            file.set(std::sync::Arc::default());
+            let input = source.clone();
+            crate::window::worker(
+                move |cancel| std::sync::Arc::new(index(&input, Some(cancel))),
+                move |next| {
+                    file.set(next);
+                    display.set(source);
+                },
+            );
+        }
     });
-    let folds = computed(move || {
+    let folds = move || {
         if !props.folding.get() {
             return Vec::new();
         }
-        lines.with(|l| {
-            let refs: Vec<&str> = l.iter().map(|s| s.as_str()).collect();
-            fold_ranges(&refs)
-                .into_iter()
-                .map(|(a, b)| EditorFoldRange::new(a as u32 - 1, b as u32 - 1))
+        file.with(|f| {
+            f.folds
+                .iter()
+                .map(|&(a, b)| EditorFoldRange::new(a as u32 - 1, b as u32 - 1))
                 .collect::<Vec<_>>()
         })
-    });
-
+    };
     let finding = signal(false);
     let query = signal(SharedString::default());
     let step = signal(0i64);
     let goto = computed(move || {
         if finding.get() {
-            query.with(|q| line_of(q, lines.with(Vec::len)))
+            query.with(|q| line_of(q, file.with(|f| f.lines)))
         } else {
             None
         }
     });
     let term = computed(move || query.with(|q| q.trim().to_string()));
     // Each match: its line (from 0) and its UTF-16 columns.
-    let hits = computed(move || {
-        if !finding.get() || goto.get().is_some() {
-            return Vec::new();
-        }
+    let hits = signal(Vec::new());
+    effect(move || {
         let t = term.get();
-        if t.is_empty() {
-            return Vec::new();
+        hits.set(Vec::new());
+        if !finding.get() || goto.get().is_some() || t.is_empty() {
+            return;
         }
-        lines.with(|l| {
-            l.iter()
-                .enumerate()
-                .flat_map(|(i, line)| {
+        let source = text_of.get();
+        let find = move |cancel: Option<&crate::window::Cancel>| {
+            let mut result = Vec::new();
+            for (i, line) in source.split('\n').enumerate() {
+                if cancel.is_some_and(crate::window::Cancel::stopped) {
+                    break;
+                }
+                result.extend(
                     text_matches(line, &t)
                         .into_iter()
-                        .map(move |(a, b)| (i as u32, a as u32, b as u32))
-                })
-                .collect::<Vec<_>>()
-        })
+                        .map(|(a, b)| (i as u32, a as u32, b as u32)),
+                );
+            }
+            result
+        };
+        if text_of.with(|s| s.len() <= 8192) {
+            hits.set(find(None));
+        } else {
+            crate::window::worker(
+                move |cancel| find(Some(cancel)),
+                move |result| hits.set(result),
+            );
+        }
     });
     let at = computed(move || {
         let n = hits.with(Vec::len) as i64;
@@ -743,7 +821,7 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
         });
     });
 
-    let highlighted = use_highlighted_code(move || text_of.get(), move || lang.get());
+    let highlighted = use_highlighted_code(move || display.get(), move || lang.get());
     let syntax = computed(move || highlighted.with(|lines| syntax_spans(lines)));
     // A selected search match has no caret row in the editor. Give the
     // entire line its own decoration, independent of the token ranges.
@@ -766,18 +844,18 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
     };
     let classes = editor_classes();
     let embedded = move || props.variant.get() == CodeViewerVariant::Embedded;
-    let body = move || {
+    let editor_body = move || {
         nsh_base::editor()
             .component_ref(&editor)
             .test_id("code-editor")
-            .value(move || Some(text_of.get()))
+            .value(move || Some(display.get()))
             .language(move || Some(lang.get()))
             .highlighting(false)
             .read_only(true)
             .line_numbers(true)
             .soft_wrap(wrap)
             .folding(move || props.folding.get())
-            .fold_ranges(move || Some(folds.get()))
+            .fold_ranges(move || Some(folds()))
             .indent_guides(false)
             .active_line(false)
             .font_family(Some(crate::ui::text::mono_family()))
@@ -793,11 +871,12 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
             // A block's code is as tall as its lines (agentui's `<pre>`),
             // shrinking where its place is shorter; a viewer's fills it.
             .min_rows(move || (!embedded()).then_some(1))
-            .max_rows(move || (!embedded()).then(|| lines.with(Vec::len) as u32))
+            .max_rows(move || (!embedded()).then(|| file.with(|f| f.lines.max(1)) as u32))
             .flex_1()
             .flex_shrink(1.0)
             .min_h_0()
     };
+    let body = editor_body;
     let find = move || {
         when(
             move || finding.get(),
@@ -824,7 +903,7 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
     };
     let format_tool = move || {
         when(
-            move || pretty.with(Option::is_some),
+            move || can_format.get(),
             move || {
                 viewer_tool()
                     .label(move || labels().format)
@@ -942,7 +1021,7 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
                     .facts(move || {
                         let mut f = vec![
                             SharedString::from(lang.get().to_uppercase()),
-                            (labels().lines)(lines.with(Vec::len) as f64),
+                            (labels().lines)(file.with(|f| f.lines) as f64),
                         ];
                         f.extend(props.details.get());
                         f
@@ -983,7 +1062,7 @@ pub fn CodeViewer(props: CodeViewerProps, cx: Scope<CodeViewerEvent>) -> impl In
                                         code_block_actions()
                                             .child(props.actions.place(|e| e))
                                             .child(when(
-                                                move || pretty.with(Option::is_some),
+                                                move || can_format.get(),
                                                 move || {
                                                     toggle()
                                                         .size(ToggleSize::Sm)

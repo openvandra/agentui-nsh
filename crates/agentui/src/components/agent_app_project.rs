@@ -32,7 +32,7 @@ use std::rc::Rc;
 use nsh_core::{element::Idiom, prelude::*};
 // The idiom JS sees: over the prelude's.
 use crate::platform::idiom;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 
 use super::agent_app_sidebar::{AppConversation, AppTarget, Href, StatusLabels};
 use super::conversation_status::conversation_status_mark;
@@ -228,6 +228,14 @@ pub fn AgentAppPage(props: AgentAppPageProps, cx: Scope<AgentAppPageEvent>) -> i
             || props.description.with(Option::is_some)
             || props.actions.with(Option::is_some)
     };
+    // On a touch screen the foot stands under the page's scroll view, not in
+    // it: while a message is typed a tap in the page only puts the keyboard
+    // away, and the composer at the foot is not the page's.
+    let foot_under = move || {
+        !props.fill.get()
+            && !matches!(idiom(), Idiom::Desktop)
+            && props.footer.with(Option::is_some)
+    };
     let column = move || {
         view()
             .w_full()
@@ -353,13 +361,21 @@ pub fn AgentAppPage(props: AgentAppPageProps, cx: Scope<AgentAppPageEvent>) -> i
                 .otherwise(move || view().gap_8().child(props.children)),
             )
             .child(when(
-                move || props.footer.with(Option::is_some),
+                move || props.footer.with(Option::is_some) && !foot_under(),
                 move || {
                     // agentui's `sticky bottom-0 z-10`: held at the scroll's foot.
+                    // Workaround for nsh-core 0.8.0: a commit places its sticky
+                    // views (Core::update_lists) before it makes those a page of
+                    // many views held back (Core::sync_paced), and one made then
+                    // stays at the page's end, cut by the viewport, until the
+                    // next layout or scroll. An inset changed once it is laid
+                    // out, by less than a pixel, has it placed again.
+                    let laid = signal(false);
                     view()
                         .test_id("agent-app-page-footer")
+                        .on_layout(move |_: &Bounds<Points>| laid.set(true))
                         .sticky()
-                        .bottom_0()
+                        .bottom(move || Length::from(px(if laid.get() { 0.01 } else { 0.0 })))
                         .z_index(10)
                         .mt(Length::Auto)
                         .app_class(Some(SharedString::from("-mx-4 -mb-4 bg-background px-4 pt-2")))
@@ -372,7 +388,23 @@ pub fn AgentAppPage(props: AgentAppPageProps, cx: Scope<AgentAppPageEvent>) -> i
         when(props.fill, move || {
             view().flex_1().min_h_0().overflow_hidden().child(column())
         })
-        .otherwise(move || scroll().flex_1().min_h_0().child(column())),
+        .otherwise(move || {
+            view()
+                .flex_1()
+                .min_h_0()
+                .child(page_scroll().flex_1().min_h_0().child(column()))
+                .child(when(foot_under, move || {
+                    view()
+                        .test_id("agent-app-page-footer")
+                        .w_full()
+                        .max_w(px(784.0))
+                        .mx(Length::Auto)
+                        .flex_shrink_0()
+                        .app_class(Some(SharedString::from("bg-background px-4 pt-2")))
+                        .pb(crate::style::pb_safe_or(16.0))
+                        .child(props.footer.place(|f| f))
+                }))
+        }),
     )
 }
 

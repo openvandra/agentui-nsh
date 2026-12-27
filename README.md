@@ -6,7 +6,7 @@ source of truth; this repository follows it one way.
 
 ## Status
 
-- **Release:** `0.1.41` (all 142 components implemented in Rust; see
+- **Release:** `0.1.42` (all 142 components implemented in Rust; see
   [parity.json](parity.json) and [CHANGELOG.md](CHANGELOG.md)).
 - **Source baselines:**
   - Component parity records ([parity.json](parity.json) and `parity/*.json`)
@@ -28,7 +28,7 @@ source of truth; this repository follows it one way.
 **TSX apps:**
 
 ```sh
-nsh add github:Bowl42/agentui-nsh --tag 0.1.41
+nsh add github:openvandra/agentui-nsh --tag 0.1.42
 ```
 
 Copy `theme.json` from this repository into your app and set
@@ -42,7 +42,7 @@ import { Button, Markdown } from "agentui/native";
 
 ```toml
 [dependencies]
-agentui = { package = "agentui-nsh", git = "https://github.com/Bowl42/agentui-nsh", tag = "0.1.41" }
+agentui = { package = "agentui-nsh", git = "https://github.com/openvandra/agentui-nsh", tag = "0.1.42" }
 ```
 
 This exposes `agentui::ui`, `agentui::components`, `agentui::theme`, and

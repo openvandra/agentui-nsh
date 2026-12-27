@@ -127,6 +127,12 @@ mount(() => {
               <ComposerSubmit />
             </ComposerToolbar>
           </Composer>
+          {/* Leave >= 64pt of empty space under the composer so scrolling it
+              into view keeps its center >= 48pt above the viewport bottom;
+              otherwise nsh-testing 0.8.1's bring_into_view clamps its final
+              Android swipe to 8pt, which ScrollView's 8dp touchSlop turns
+              into a tap on a control mid-viewport. */}
+          <View class="h-20" />
         </AgentAppPage>
       </AgentApp>
     </Window>

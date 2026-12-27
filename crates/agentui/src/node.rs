@@ -175,8 +175,7 @@ impl JsValue for Content {
     }
 }
 
-/// What a generated caller gives a component's slots as nodes
-///: agentui's
+/// What a generated caller gives a component's slots as nodes: agentui's
 /// `tools={onNew && <ViewerTool/>}`, by the slot's JS name. A [`Slot`] is
 /// filled once, when the element is made, and a filled slot is given
 /// whatever its content shows; a node here comes and goes with its

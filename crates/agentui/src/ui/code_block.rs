@@ -1,6 +1,6 @@
 //! CodeBlock and its parts: agentui's `src/components/ui/code-block.tsx`,
-//! written by hand (tools/tsx2rs rules.md, "Hand-written modules"
-//! "code-block"). agentui's block is DOM work: its fold measures the lines
+//! written by hand (tools/tsx2rs rules.md, "Hand-written modules").
+//! agentui's block is DOM work: its fold measures the lines
 //! it renders (`getBoundingClientRect`, a shared ResizeObserver), its line
 //! numbers are CSS counters drawn by `::before`, its diff marks `::after`,
 //! and find in the page opens it (`beforematch`). Here, with agentui's look:
@@ -54,7 +54,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::conversation::highlight;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::style::PartTestId;
 use nsh_core::{LineHeight, element::StyleRefinement, prelude::*};
 
@@ -362,11 +362,7 @@ pub fn CodeBlock(props: CodeBlockProps, cx: Scope<CodeBlockEvent>) -> impl IntoE
     let long = computed(move || match lines.get() {
         Some(l) => {
             let count = total.get().max(counted.get());
-            if row_mode.get() {
-                count > l || overflowed.get() || rows.get() > l
-            } else {
-                rows.get() > l || count > l
-            }
+            count > l || overflowed.get() || rows.get() > l
         }
         None => false,
     });
@@ -798,6 +794,9 @@ pub enum CodeBlockContentEvent {
 /// The props of [`CodeBlockContent`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct CodeBlockContentProps {
+    /// Keep transcript output in its parent scroll, with no inner pager.
+    #[prop(default)]
+    pub continuous: Prop<bool>,
     /// Its code as text (agentui's string children): one text, or, with
     /// `line_numbers`, a line each.
     pub text: Prop<Option<SharedString>>,
@@ -859,39 +858,101 @@ pub fn CodeBlockContent(
             let mut prev = last_src.borrow_mut();
             if prev.as_ref() != Some(&cur) {
                 *prev = Some(cur);
-                b.overflowed.set(false);
+                if row_mode() {
+                    b.overflowed.set(false);
+                }
                 b.rows.set(0);
             }
         });
     }
-    // The text's lines (a trailing newline is not a line), those it renders, the rest's count.
-    let all = computed(move || {
-        props.text.get().map(|t| {
-            let t = t.strip_suffix('\n').unwrap_or(&t).to_string();
-            t.split('\n')
-                .map(|l| SharedString::from(l.to_string()))
-                .collect::<Vec<_>>()
-        })
+    // The fold counts the whole source. Only split its visible prefix while
+    // closed. An open virtual list indexes its own rows.
+    // A minified tool payload can be several megabytes on just one line.
+    // Avoid shaping all of it in the closed preview. Keep the original for
+    // the open renderer, the line count, selection and copying.
+    let wide = computed(move || {
+        props.wrap.get()
+            && !row_mode()
+            && props
+                .text
+                .with(|s| s.as_ref().is_some_and(|t| t.len() > 16384))
     });
-    let shown = computed(move || {
-        all.with(|a| match (a, cut()) {
-            (Some(a), Some(c)) if !row_mode() && a.len() > c => {
-                a[..c].iter().cloned().enumerate().collect::<Vec<_>>()
-            }
-            (Some(a), _) => a.iter().cloned().enumerate().collect(),
-            (None, _) => Vec::new(),
-        })
-    });
-    let count = move || all.with(|a| a.as_ref().map_or(0, Vec::len));
     if let Some(b) = block {
-        effect(move || b.total.set(count()));
+        effect(move || {
+            if !row_mode() {
+                b.overflowed.set(wide.get());
+            }
+        });
     }
+    let visible = move || {
+        let raw = props.text.get()?;
+        if wide.get() && cut().is_some() {
+            Some(SharedString::from(
+                raw[..raw.floor_char_boundary(4096)].to_owned(),
+            ))
+        } else {
+            Some(raw)
+        }
+    };
+    let first_line = move || props.start_line.get();
+    // Count the source, never the preview. Opening the fold cannot invalidate
+    // the result. Keep it while a snapshot finishes and coalesce later tokens.
+    let count = signal(0usize);
+    let submit = crate::window::streaming_worker(
+        |raw: Option<SharedString>, cancel: Option<&crate::window::Cancel>| {
+            let Some(raw) = raw else { return 0 };
+            let mut n = usize::from(!raw.ends_with('\n'));
+            for chunk in raw.as_bytes().chunks(65536) {
+                if cancel.is_some_and(crate::window::Cancel::stopped) {
+                    break;
+                }
+                n += chunk.iter().filter(|&&b| b == b'\n').count();
+            }
+            n
+        },
+        move |n| count.set(n),
+    );
+    effect(move || {
+        let raw = props.text.get();
+        let large = raw.as_ref().filter(|s| s.len() > 16384);
+        if let Some(source) = large
+            && count.get_untracked() == 0
+        {
+            // First large snapshot only: bound the synchronous work. There is
+            // at least one more line of content beyond the sampled newlines.
+            let prefix = &source.as_bytes()[..16384];
+            count.set(1 + prefix.iter().filter(|&&b| b == b'\n').count());
+        }
+        let small = large.is_none();
+        submit(raw, small);
+    });
+    if let Some(b) = block {
+        effect(move || b.total.set(count.get()));
+    }
+    // The text's lines (a trailing newline is not a line), those it renders, the rest's count.
+    let shown = computed(move || {
+        let Some(raw) = visible() else {
+            return Vec::new();
+        };
+        let limit = if row_mode() {
+            usize::MAX
+        } else {
+            cut().unwrap_or(usize::MAX)
+        };
+        raw.strip_suffix('\n')
+            .unwrap_or(&raw)
+            .split('\n')
+            .take(limit)
+            .enumerate()
+            .map(|(i, l)| (i, SharedString::from(l.to_owned())))
+            .collect::<Vec<_>>()
+    });
     let numbered = move || props.line_numbers.get();
     let gutter = computed(move || {
-        let line_count = count().max(block.map_or(0, |b| b.counted.get()));
+        let line_count = count.get().max(block.map_or(0, |b| b.counted.get()));
         numbered().then(|| {
             compute_gutter_layout(
-                props.start_line.get(),
+                first_line(),
                 line_count,
                 props.min_code_inset.get(),
                 props.gutter_min.get(),
@@ -997,7 +1058,7 @@ pub fn CodeBlockContent(
     // Numbered text's numbers as one column (each line one row, beside its lines as one text).
     let numbers = move |id: Option<String>| {
         text(move || {
-            let start = props.start_line.get();
+            let start = first_line();
             let n = shown.with(Vec::len);
             let mut out = String::with_capacity(n * 4);
             for i in 0..n {
@@ -1042,7 +1103,7 @@ pub fn CodeBlockContent(
     let highlighted = move || {
         let hl = highlight::use_highlighted_code(
             move || {
-                let all = props.text.get().unwrap_or_default();
+                let all = visible().unwrap_or_default();
                 let all = all.strip_suffix('\n').unwrap_or(&all);
                 let limit = if row_mode() { None } else { cut() };
                 SharedString::from(cut_lines(all, limit).0.to_string())
@@ -1104,9 +1165,7 @@ pub fn CodeBlockContent(
                             });
                             self::code_block_line()
                                 .when_some(line_tid, |e, id| e.test_id(&id))
-                                .number(move || {
-                                    numbered().then(|| props.start_line.get() + idx as f64)
-                                })
+                                .number(move || numbered().then(|| first_line() + idx as f64))
                                 .child(highlight::code_line_spans_marked(
                                     move || line.with(|l| l.1.clone()),
                                     move || terms.get(),
@@ -1123,7 +1182,7 @@ pub fn CodeBlockContent(
         })
     };
 
-    // Open long foldable blocks (> 500 lines), explicit `chunks` mode, or blocks revealing a
+    // Open long blocks, explicit `chunks` mode, or blocks revealing a
     // search match materialize 64-line chunks near the parent scroll viewport.
     let chunked = computed(move || {
         let renderer = props.renderer.get();
@@ -1137,9 +1196,26 @@ pub fn CodeBlockContent(
                 CodeBlockRenderer::Chunks => true,
                 CodeBlockRenderer::Native | CodeBlockRenderer::Lines => false,
                 CodeBlockRenderer::Auto => {
-                    let bounded = block.is_some_and(|b| b.lines.get().is_some())
-                        || props.max_height.get().is_some();
-                    (bounded && count() > 500) || props.reveal_line.get().is_some()
+                    // A native, unwrapped block keeps one gutter and one syntax
+                    // context. Allow its final chunk to fill as tokens arrive
+                    // after the 500th line, without remounting the whole block.
+                    let wrap = props.wrap.get();
+                    let constrained =
+                        has_max_height() || block.is_some_and(|b| b.lines.get().is_some());
+                    let limit = if wrap {
+                        64
+                    } else if constrained {
+                        500
+                    } else {
+                        500usize.next_multiple_of(super::code_chunks::CHUNK_LINES)
+                    };
+                    props.reveal_line.get().is_some()
+                        || props.text.with(|t| {
+                            t.as_ref().is_some_and(|s| {
+                                s.len() > if wrap { 16384 } else { 65536 }
+                                    || s.lines().nth(limit).is_some()
+                            })
+                        })
                 }
             }
     });
@@ -1282,7 +1358,7 @@ pub fn CodeBlockContent(
                                         move || {
                                             text(move || {
                                                 let n = shown.with(Vec::len);
-                                                let all = props.text.get().unwrap_or_default();
+                                                let all = visible().unwrap_or_default();
                                                 let (head, _) = cut_lines(
                                                     all.strip_suffix('\n').unwrap_or(&all),
                                                     Some(n),
@@ -1326,9 +1402,7 @@ pub fn CodeBlockContent(
                                             self::code_block_line()
                                                 .when_some(line_tid, |e, id| e.test_id(&id))
                                                 .number(move || {
-                                                    numbered().then(|| {
-                                                        props.start_line.get() + idx as f64
-                                                    })
+                                                    numbered().then(|| first_line() + idx as f64)
                                                 })
                                                 .text(move || Some(line.with(|l| l.1.clone())))
                                         },
@@ -1357,7 +1431,7 @@ pub fn CodeBlockContent(
                                             move || {
                                                 text(move || {
                                                     let n = shown.with(Vec::len);
-                                                    let all = props.text.get().unwrap_or_default();
+                                                    let all = visible().unwrap_or_default();
                                                     let (head, _) = cut_lines(
                                                         all.strip_suffix('\n').unwrap_or(&all),
                                                         Some(n),
@@ -1389,7 +1463,7 @@ pub fn CodeBlockContent(
                     .min_w_0()
                     .flex_shrink(1.0)
                     .child(
-                        scroll()
+                        page_scroll()
                             .horizontal()
                             .min_h_0()
                             .flex_shrink(1.0)
@@ -1501,7 +1575,7 @@ pub fn CodeBlockContent(
                 .min_h_0()
                 .flex_shrink(1.0)
                 .child(
-                    scroll()
+                    page_scroll()
                         .element_ref(&scroll_ref)
                         .when_some(scroll_tid, |s, id| s.test_id(&id))
                         .min_h_0()
@@ -1572,7 +1646,7 @@ pub fn CodeBlockContent(
         }
     };
 
-    view()
+    let content = view()
         .element_ref(&content_el)
         .when_some(part_id(block, "content"), |e, id| e.test_id(&id))
         .min_h_0()
@@ -1634,7 +1708,39 @@ pub fn CodeBlockContent(
                 _ => s,
             }
         })
-        .child(wrapped_body)
+        .child(wrapped_body);
+    view().min_w_0().min_h_0().child(content)
+}
+
+/// A small run of numbered lines in a single scrolling code block.
+/// The last run accepts appends. Completed runs keep their spans and layout.
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct CodeBlockRowsProps {
+    /// Lines separated by line feeds, retaining empty lines.
+    pub text: Prop<SharedString>,
+    /// Language identifier from the opening fence.
+    pub language: Prop<SharedString>,
+    /// One-based number of the first line in this run.
+    pub first_line: Prop<f64>,
+}
+
+/// Highlight a run inside a numbered CodeBlockContent, preserving rows on append.
+#[component]
+pub fn CodeBlockRows(props: CodeBlockRowsProps) -> impl IntoElement {
+    let lines =
+        highlight::use_highlighted_code(move || props.text.get(), move || props.language.get());
+    view().flex_col().child(each(
+        move || lines.get().into_iter().enumerate().collect::<Vec<_>>(),
+        |it: &(usize, highlight::CodeLine)| it.0,
+        move |line, _| {
+            let idx = line.with_untracked(|l| l.0);
+            code_block_line()
+                .number(move || Some(props.first_line.get() + idx as f64))
+                .child(text("").child(highlight::code_line_spans(move || {
+                    line.with(|l| l.1.clone())
+                })))
+        },
+    ))
 }
 
 /// The props of [`CodeBlockLine`].

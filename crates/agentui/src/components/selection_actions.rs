@@ -1,6 +1,6 @@
 //! SelectionActions, SelectionAction and SelectionQuote: agentui's
-//! `src/components/selection-actions.tsx`, written by hand (tools/tsx2rs
-//!, "The turn's family by hand"): a selectable region whose
+//! `src/components/selection-actions.tsx`, written by hand: a selectable
+//! region whose
 //! selected text gets a bar of actions over it (Quote, Explain). nsh's
 //! selection gives the region's plain text and its UTF-16 start. Markdown
 //! descendants supply the document for reconstructing the selected fragment.

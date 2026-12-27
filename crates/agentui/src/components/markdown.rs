@@ -21,7 +21,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -38,7 +38,7 @@ use nsh_core::{
 };
 
 use crate::components::long_text::LongTextLabels;
-use crate::scroll::scroll;
+use crate::scroll::page_scroll;
 use crate::style::PartTestId;
 use crate::theme::{color, number};
 use crate::ui::button::{ButtonSize, ButtonVariant, button};
@@ -305,6 +305,10 @@ pub struct MarkdownProps {
     /// end (a table's row, an emphasis not yet closed) is read as finished.
     #[prop(default)]
     pub streaming: Prop<bool>,
+    /// A conversation supplies independently retained Markdown blocks.
+    /// Never substitute a source page or fold an unbroken word in one.
+    #[prop(default)]
+    pub continuous: Prop<bool>,
     /// Whether streaming animation is active. The caret shows only when
     /// it is `Some(true)`; a diagram waits for the reply's end unless it is
     /// `Some(false)` (agentui's `isAnimating !== false`), so omitted, a
@@ -349,6 +353,8 @@ pub struct MarkdownProps {
     #[prop(default = TextViewLinks::Open)]
     pub links: Prop<TextViewLinks>,
     /// Extra allowed URL schemes besides http, https, mailto, tel.
+    /// With a chip filter, only selected application URLs become interactive.
+    /// They also match in prose and as the entire contents of a code span.
     #[prop(default)]
     pub link_protocols: Prop<Vec<SharedString>>,
     /// Custom inline renderer for links (e.g. chips or app links).
@@ -359,6 +365,10 @@ pub struct MarkdownProps {
     pub link_is_chip: Prop<Option<LinkIsChip>>,
     /// Pre-evaluated URLs treated as chips (TSX face helper when JS supplies `linkIsChip`).
     pub chip_urls: Prop<Option<Vec<SharedString>>>,
+    /// Only explicitly selected custom chips are interactive. Other link
+    /// labels remain ordinary text without focus, press or context menus.
+    #[prop(default)]
+    pub chips_only: Prop<bool>,
     /// `mermaid` fences are drawn (agentui's `renderDiagram` given): each
     /// finished one asks `DrawDiagram`, answered by `diagram_drawn` or
     /// `diagram_failed` on its ref.
@@ -955,11 +965,13 @@ fn reveal_markdown_code(
 
 /// Link transform configuration for [`prepare_document`].
 struct LinkConfig {
+    continuous: bool,
+    chips_only: bool,
     protocols: Vec<String>,
     render: bool,
     icon: bool,
     is_chip: Option<crate::func::Func<dyn Fn(SharedString) -> bool>>,
-    chip_urls: Option<Vec<SharedString>>,
+    chip_urls: Option<HashSet<String>>,
 }
 
 impl LinkConfig {
@@ -972,10 +984,94 @@ impl LinkConfig {
             return (f)(SharedString::from(url.to_string()));
         }
         if let Some(urls) = &self.chip_urls {
-            return urls.iter().any(|u| u.as_ref() == url);
+            return urls.contains(url);
         }
         false
     }
+}
+
+/// Let the parser decide which spans are prose. Never rewrite the source:
+/// examples in fences, existing links and longer code spans are literal.
+fn application_links(nodes: Vec<Inline>, cfg: &LinkConfig) -> Vec<Inline> {
+    use std::sync::LazyLock;
+    static URL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"[a-zA-Z][a-zA-Z0-9+.-]*://[a-zA-Z0-9._~%+/#?=&:@-]+").unwrap()
+    });
+    let accepted = |url: &str| {
+        url_scheme(url).is_some_and(|scheme| {
+            cfg.protocols.contains(&scheme) && !banned_scheme(&scheme) && cfg.matches_chip(url)
+        })
+    };
+    let link = |url: &str| Inline::Link {
+        url: url.to_owned(),
+        content: Vec::new(),
+        title: None,
+    };
+    let mut result = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        match &node {
+            Inline::Code { code } if accepted(code.trim()) => result.push(link(code.trim())),
+            Inline::Text { text } if text.contains("://") => {
+                let mut at = 0;
+                for m in URL.find_iter(text) {
+                    let token = m.as_str().trim_end_matches('.');
+                    let url = token.trim_end_matches('/');
+                    if !accepted(url) {
+                        continue;
+                    }
+                    if m.start() > at {
+                        result.push(Inline::text(&text[at..m.start()]));
+                    }
+                    result.push(link(url));
+                    at = m.start() + token.len();
+                }
+                if at == 0 {
+                    result.push(node);
+                } else if at < text.len() {
+                    result.push(Inline::text(&text[at..]));
+                }
+            }
+            _ => result.push(node),
+        }
+    }
+    result
+}
+
+fn banned_scheme(scheme: &str) -> bool {
+    matches!(scheme, "javascript" | "data" | "vbscript")
+}
+
+/// A streaming parser may close an unfinished destination itself. Hold the
+/// trailing application URI before parsing, until punctuation or end of stream.
+fn hold_application_url<'a>(s: &'a str, protocols: &[SharedString]) -> &'a str {
+    if protocols.is_empty() {
+        return s;
+    }
+    let tail = s
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && !"-/".contains(c))
+        .next()
+        .unwrap_or_default();
+    let before = &s[..s.len() - tail.len()];
+    let prefix = before.strip_suffix(':');
+    let pending = protocols.iter().find_map(|p| {
+        if let Some(start) = prefix.and_then(|t| t.strip_suffix(&**p))
+            && (tail == "/" || tail.is_empty() || tail.starts_with("//"))
+        {
+            return Some(start);
+        }
+        if !tail.is_empty()
+            && p.starts_with(tail)
+            && (before.ends_with("](") || before.ends_with('`'))
+        {
+            return Some(before);
+        }
+        None
+    });
+    let Some(before) = pending else { return s };
+    if in_code(s) {
+        return s;
+    }
+    before.strip_suffix('`').unwrap_or(before)
 }
 
 /// Rewrites a parsed [`Document`] to add heading custom nodes (with slugs and
@@ -996,6 +1092,14 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
         in_link: bool,
         link_cfg: Option<&LinkConfig>,
     ) -> Vec<Inline> {
+        let nodes = match link_cfg {
+            Some(cfg)
+                if !in_link && cfg.render && cfg.has_chip_filter() && !cfg.protocols.is_empty() =>
+            {
+                application_links(nodes, cfg)
+            }
+            _ => nodes,
+        };
         let mut out = Vec::with_capacity(nodes.len());
         let mut consumed = 0usize;
         let len = nodes.len();
@@ -1019,7 +1123,11 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
                     out.push(Inline::Custom(c));
                 }
                 Inline::Text { text } => {
-                    let ranges = long_run_ranges(&text);
+                    let ranges = if link_cfg.is_some_and(|cfg| cfg.continuous) {
+                        Vec::new()
+                    } else {
+                        long_run_ranges(&text)
+                    };
                     if ranges.is_empty() {
                         if !text.is_empty() {
                             out.push(Inline::Text { text });
@@ -1048,7 +1156,11 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
                     }
                 }
                 Inline::Code { code } => {
-                    let ranges = long_run_ranges(&code);
+                    let ranges = if link_cfg.is_some_and(|cfg| cfg.continuous) {
+                        Vec::new()
+                    } else {
+                        long_run_ranges(&code)
+                    };
                     if ranges.is_empty() {
                         out.push(Inline::Code { code });
                     } else {
@@ -1087,19 +1199,24 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
                 } => {
                     let content = transform_inlines(content, true, link_cfg);
                     if let Some(cfg) = link_cfg {
-                        if let Some(scheme) = url_scheme(&url) {
-                            let banned =
-                                matches!(scheme.as_str(), "javascript" | "data" | "vbscript");
-                            let allowed =
-                                matches!(scheme.as_str(), "http" | "https" | "mailto" | "tel")
-                                    || cfg.protocols.iter().any(|p| p == &scheme);
-                            if banned || !allowed {
-                                out.extend(content);
-                                out.push(Inline::text(" [blocked]"));
-                                continue;
-                            }
+                        let scheme = url_scheme(&url);
+                        let app = scheme
+                            .as_deref()
+                            .filter(|s| !matches!(*s, "http" | "https" | "mailto" | "tel"));
+                        if let Some(scheme) = app
+                            && (banned_scheme(scheme) || !cfg.protocols.iter().any(|p| p == scheme))
+                        {
+                            out.extend(content);
+                            out.push(Inline::text(" [blocked]"));
+                            continue;
                         }
                         let is_chip = cfg.matches_chip(&url);
+                        if (cfg.chips_only && !(cfg.render && is_chip))
+                            || (app.is_some() && cfg.has_chip_filter() && !is_chip)
+                        {
+                            out.extend(content);
+                            continue;
+                        }
                         if cfg.render && (!cfg.has_chip_filter() || is_chip) {
                             let punctuation = if is_chip && idx + 1 < len {
                                 if let Some((_, Inline::Text { text: next_text })) = iter.peek() {
@@ -1301,7 +1418,12 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
         }
         let mut c = CustomNode::new("source-card");
         c.attributes.insert("label".into(), note.label.clone());
-        c.children = std::mem::take(&mut note.children);
+        let children = std::mem::take(&mut note.children);
+        c.children = if link_cfg.is_some_and(|cfg| cfg.chips_only || !cfg.protocols.is_empty()) {
+            transform_blocks(children, &mut next_heading_id, link_cfg)
+        } else {
+            children
+        };
         note.children = vec![Block::Custom(c)];
     }
     document
@@ -1471,7 +1593,7 @@ fn markdown_table_header(table: &Table, labels: Prop<MarkdownTableLabels>) -> An
                     }))
                     .into_element()
             }));
-            scroll()
+            page_scroll()
                 .test_id("markdown-table-dialog-content")
                 .horizontal()
                 .mx(px(-8.0))
@@ -1488,7 +1610,7 @@ fn markdown_table_header(table: &Table, labels: Prop<MarkdownTableLabels>) -> An
                         })
                         .child(head)
                         .child(
-                            scroll()
+                            page_scroll()
                                 .test_id("table-full-content")
                                 .role(AccessibilityRole::Region)
                                 .optional_label(move || Some(size.get()))
@@ -1609,6 +1731,7 @@ fn longest_line(code: &str) -> f32 {
 /// What a code block's wrap toggle and open button need.
 #[derive(Clone, Copy)]
 struct CodeActions {
+    continuous: Prop<bool>,
     openable: Prop<bool>,
     wrap_label: Prop<SharedString>,
     open_label: Prop<SharedString>,
@@ -2004,6 +2127,8 @@ fn markdown_heading(
     observed: impl Fn() -> bool + Copy + 'static,
     anchors: Rc<RefCell<HashMap<SharedString, HeadingAnchor>>>,
     report: Rc<dyn Fn()>,
+    links: Prop<TextViewLinks>,
+    cx: Scope<MarkdownEvent>,
 ) -> View {
     let level: u8 = node
         .attributes
@@ -2093,6 +2218,10 @@ fn markdown_heading(
             nsh_base::text_view()
                 .document(Some(doc))
                 .selectable(true)
+                .links(links)
+                .on_link_press(move |e: &TextViewLinkPressEvent| {
+                    cx.emit(MarkdownEvent::LinkPress(e.clone()));
+                })
                 .classes(move || TextViewClasses {
                     paragraph: Some(SharedString::from(format!(
                         "font-semibold text-foreground {}",
@@ -2194,7 +2323,7 @@ fn markdown_formula(tex: String, label: Prop<SharedString>) -> AnyElement {
     let width = signal(0.0f32);
     let overflow = move || lane.get() > 0.0 && width.get() > lane.get() + 1.0;
     let doc = Document::new(vec![Block::paragraph(vec![Inline::Math { tex }])]);
-    scroll()
+    page_scroll()
         .horizontal()
         .focusable(overflow)
         .role(move || {
@@ -2396,6 +2525,7 @@ struct InlineAdornments {
     sources: Rc<RefCell<HashMap<String, ElementRef>>>,
     test_id: Prop<Option<SharedString>>,
     link_icon: Prop<Option<Renderer<SharedString>>>,
+    render_link: Prop<Option<Renderer<MarkdownLinkNode>>>,
     find_anchor: Option<MarkdownFindAnchor>,
 }
 
@@ -2474,6 +2604,35 @@ impl MarkdownPlugin for InlineAdornments {
                         .into_element(),
                 )
             }
+            "app-link" => {
+                let url =
+                    SharedString::from(node.attributes.get("url").cloned().unwrap_or_default());
+                let punct = SharedString::from(
+                    node.attributes
+                        .get("punctuation")
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                let plain = SharedString::from(Block::paragraph(node.content.clone()).plain_text());
+                let chip_tid =
+                    untracked(|| self.test_id.get()).map(|tid| format!("{tid}:chip-link"));
+                let key = format!("link:{url}:{plain}");
+                let rendered = untracked(|| self.render_link.get()).map(|r| {
+                    r.render(key, MarkdownLinkNode { url, text: plain })
+                        .into_element()
+                });
+                Some(
+                    view()
+                        .when_some(chip_tid, |v, tid| v.test_id(&tid))
+                        .flex_row()
+                        .items_baseline()
+                        .when_some(rendered, |v, el| v.child(el))
+                        .when(!punct.is_empty(), |v| {
+                            v.child(text(punct).app_class(Some(SharedString::from(PROSE))))
+                        })
+                        .into_element(),
+                )
+            }
             "link-icon" => {
                 let url =
                     SharedString::from(node.attributes.get("url").cloned().unwrap_or_default());
@@ -2509,6 +2668,7 @@ impl MarkdownPlugin for InlineAdornments {
 pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElement {
     let (lines, labels, wrap) = (props.code_lines, props.labels, props.code_wrap);
     let actions = CodeActions {
+        continuous: props.continuous,
         openable: props.openable,
         wrap_label: props.wrap_label,
         open_label: props.open_label,
@@ -2621,9 +2781,12 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
                 sources: sources.clone(),
                 test_id: props.test_id,
                 link_icon: props.link_icon,
+                render_link: props.render_link,
                 find_anchor,
             }),
     );
+
+    let source = props.children;
 
     // The open fence at a streamed reply's end: where it starts, its language, where its code
     // starts.
@@ -2631,7 +2794,7 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
         if !props.streaming.get() || props.document.with(Option::is_some) {
             return None;
         }
-        props.children.with(|src| {
+        source.with(|src| {
             open_fence(src)
                 .map(|(at, language, code)| (at, SharedString::from(language.to_string()), code))
         })
@@ -2643,7 +2806,13 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
         let streaming = props.streaming.get();
         let math = props.math.get();
         let whole = |s: &str| -> SharedString {
-            let s = if streaming { whole_table_rows(s) } else { s };
+            let s = if streaming {
+                props
+                    .link_protocols
+                    .with(|p| hold_application_url(whole_table_rows(s), p))
+            } else {
+                s
+            };
             if streaming
                 && math
                 && let Some(rewritten) = unfinished_math(s)
@@ -2653,8 +2822,8 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
             SharedString::from(s.to_string())
         };
         match fence.get() {
-            Some((at, ..)) => props.children.with(|s| whole(&s[..at])),
-            None => props.children.with(|s| whole(s)),
+            Some((at, ..)) => source.with(|s| whole(&s[..at])),
+            None => source.with(|s| whole(s)),
         }
     });
 
@@ -2677,22 +2846,57 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
     let scroller_width = use_context::<crate::ui::message_scroller::MessageScrollerWidth>();
     let col_width = signal(0.0f32);
 
+    // A standalone reader can receive a complete document on each update.
+    // Keep its last parsed document until the next one is ready. The reply
+    // renderer supplies independent blocks and owns their streaming state.
+    let background = computed(move || {
+        !props.continuous.get()
+            && props.document.with(Option::is_none)
+            // A virtual row needs its height on the first layout. A zero-height
+            // first message can be recycled before the worker returns, even
+            // before the user starts searching.
+            && scroller_width.is_none()
+            && props.find_match.with(Option::is_none)
+            && prose.with(|s| s.len() > 8192)
+    });
+    let parsed = signal(None::<Document>);
+    let submit = crate::window::streaming_worker(
+        |input: Option<(SharedString, MarkdownOptions)>, _| {
+            input.map(|(src, options)| Parser::new().options(options).markdown(&src))
+        },
+        move |doc| parsed.set(doc),
+    );
+    effect(move || {
+        let input = background.get().then(|| (prose.get(), options()));
+        let reset = input.is_none();
+        submit(input, reset);
+    });
     // Keep the fast incremental `markdown` path whenever no document-level
     // transform is needed (ordinary streaming replies pay zero extra parse cost).
     let needs_document = computed(move || {
-        props.document.with(Option::is_some)
+        background.get()
+            || props.document.with(Option::is_some)
             || props.find_match.with(Option::is_some)
             || props
                 .find_query
                 .with(|q| q.as_ref().is_some_and(|s| !s.trim().is_empty()))
-            || !props.link_protocols.with(Vec::is_empty)
-            || props.render_link.with(Option::is_some)
+            || ((props.chips_only.get()
+                || !props.link_protocols.with(Vec::is_empty)
+                || props.render_link.with(Option::is_some))
+                && prose.with(|s| {
+                    s.contains(['[', '<', '@'])
+                        || s.contains("://")
+                        || (props.chips_only.get()
+                            && s.match_indices('.').any(|(i, _)| {
+                                i >= 3 && s.as_bytes()[i - 3..i].eq_ignore_ascii_case(b"www")
+                            }))
+                }))
             || props.link_icon.with(Option::is_some)
             || prose.with(|s| {
                 s.contains("[^")
-                    || has_long_run(s)
+                    || (!props.continuous.get() && has_long_run(s))
                     || (props.math.get() && s.contains("$$"))
-                    || (scroller_width.is_some() && s.contains('|'))
+                    || (!props.continuous.get() && scroller_width.is_some() && s.contains('|'))
             })
     });
 
@@ -2702,15 +2906,20 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
         }
         let base_doc = match props.document.get() {
             Some(doc) => doc,
+            None if background.get() => parsed.get()?,
             None => {
                 let src = prose.get();
                 Parser::new().options(options()).markdown(&src)
             }
         };
-        let has_links = !props.link_protocols.with(Vec::is_empty)
-            || props.render_link.with(Option::is_some)
+        let has_links = props.chips_only.get()
+            || !props.link_protocols.with(Vec::is_empty)
+            || (props.render_link.with(Option::is_some)
+                && prose.with(|s| s.contains(['[', '<', '@']) || s.contains("://")))
             || props.link_icon.with(Option::is_some);
-        let link_cfg = has_links.then(|| LinkConfig {
+        let link_cfg = (has_links || props.continuous.get()).then(|| LinkConfig {
+            continuous: props.continuous.get(),
+            chips_only: props.chips_only.get(),
             protocols: props
                 .link_protocols
                 .get()
@@ -2720,7 +2929,10 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
             render: props.render_link.with(Option::is_some),
             icon: props.link_icon.with(Option::is_some),
             is_chip: props.link_is_chip.get(),
-            chip_urls: props.chip_urls.get(),
+            chip_urls: props
+                .chip_urls
+                .get()
+                .map(|urls| urls.iter().map(ToString::to_string).collect()),
         });
         let mut doc = prepare_document(base_doc, link_cfg.as_ref());
         if scroller_width.is_some() {
@@ -2756,6 +2968,8 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
                     observed,
                     anchors.clone(),
                     report.clone(),
+                    props.links,
+                    cx,
                 )
                 .into_element(),
                 "source-card" => {
@@ -2780,34 +2994,6 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
                     );
                     let is_code = node.attributes.get("code").is_some_and(|v| v == "true");
                     markdown_long_run(run, is_code, props.long_run_labels)
-                }
-                "app-link" => {
-                    let url =
-                        SharedString::from(node.attributes.get("url").cloned().unwrap_or_default());
-                    let punct = SharedString::from(
-                        node.attributes
-                            .get("punctuation")
-                            .cloned()
-                            .unwrap_or_default(),
-                    );
-                    let plain =
-                        SharedString::from(Block::paragraph(node.content.clone()).plain_text());
-                    let chip_tid =
-                        untracked(|| props.test_id.get()).map(|tid| format!("{tid}:chip-link"));
-                    let key = format!("link:{url}:{plain}");
-                    let rendered = untracked(|| props.render_link.get()).map(|r| {
-                        r.render(key, MarkdownLinkNode { url, text: plain })
-                            .into_element()
-                    });
-                    view()
-                        .when_some(chip_tid, |v, tid| v.test_id(&tid))
-                        .flex_row()
-                        .items_baseline()
-                        .when_some(rendered, |v, el| v.child(el))
-                        .when(!punct.is_empty(), |v| {
-                            v.child(text(punct).app_class(Some(SharedString::from(PROSE))))
-                        })
-                        .into_element()
                 }
                 "wide-table" => {
                     let natural: f32 = node
@@ -2984,12 +3170,47 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
         .child(view_of)
         .child(when(open, move || {
             let code_val = computed(move || match fence.get() {
-                Some((_, _, from)) => props
-                    .children
-                    .with(|s| SharedString::from(s[from.min(s.len())..].to_string())),
+                Some((_, _, from)) => {
+                    source.with(|s| SharedString::from(s[from.min(s.len())..].to_string()))
+                }
                 None => SharedString::default(),
             });
             let language = computed(move || fence.get().map(|f| f.1).unwrap_or_default());
+            let open_reveal_line = computed(move || {
+                let (_, _, from) = fence.get()?;
+                let m = props.find_match.get()?;
+                source.with(|src| {
+                    let from = from.min(src.len());
+                    let m_start = utf16_to_byte(src, m.start);
+                    let m_end = utf16_to_byte(src, m.end).max(m_start);
+                    (m_start >= from && m_end <= src.len())
+                        .then(|| src[from..m_start].matches('\n').count())
+                })
+            });
+            let open_search_terms = computed(move || {
+                let mut out = Vec::new();
+                if let Some((_, _, from)) = fence.get()
+                    && let Some(m) = props.find_match.get()
+                {
+                    source.with(|src| {
+                        let from = from.min(src.len());
+                        let m_start = utf16_to_byte(src, m.start);
+                        let m_end = utf16_to_byte(src, m.end).max(m_start);
+                        if m_start >= from && m_end <= src.len() && m_end > m_start {
+                            out.push(SharedString::from(src[m_start..m_end].to_string()));
+                        }
+                    });
+                }
+                if let Some(q) = props.find_query.get()
+                    && !q.trim().is_empty()
+                {
+                    let trimmed = q.trim();
+                    if !out.iter().any(|t| t.as_str() == trimmed) {
+                        out.push(SharedString::from(trimmed.to_string()));
+                    }
+                }
+                out
+            });
             // An open fence, a diagram's too, is its code until it closes
             // (agentui's deferred drawing).
             markdown_code_block(
@@ -3001,8 +3222,8 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
                 wrap,
                 actions,
                 None,
-                computed(|| None),
-                computed(Vec::new),
+                open_reveal_line,
+                open_search_terms,
             )
         }))
 }
@@ -3177,11 +3398,22 @@ fn markdown_code_block(
     let wrapping = signal::<Option<bool>>(None);
     let wrapped = move || wrapping.get().unwrap_or_else(|| wrap.get());
     let width = signal(0.0f32);
-    let need = computed(move || code.with(|c| longest_line(c)));
+    let need = computed(move || {
+        code.with(|c| {
+            if c.len() > 8192 {
+                f32::INFINITY
+            } else {
+                longest_line(c)
+            }
+        })
+    });
     // Too long: unwrapped it scrolls sideways, wrapped a line takes more than one. Its
     // numbers' gutter, their 12 points after and the code's insets are beside it.
     let long = move || {
         let w = width.get();
+        if need.get().is_infinite() {
+            return true;
+        }
         let digits = code.with(|c| c.lines().count().max(1)).to_string().len() as f32;
         w > 0.0 && need.get() + (digits * 7.2).max(16.0) + 12.0 + 24.0 > w
     };
@@ -3197,7 +3429,7 @@ fn markdown_code_block(
         .child(
             code_block()
                 .test_id(test_id)
-                .lines(move || Some(lines.get()))
+                .lines(move || (!actions.continuous.get()).then(|| lines.get()))
                 .reveal_line(reveal_line)
                 .labels(labels)
                 .child(
@@ -3260,6 +3492,7 @@ fn markdown_code_block(
                 )
                 .child(
                     code_block_content()
+                        .continuous(actions.continuous)
                         .line_numbers(true)
                         .gutter_min(Some(16.0))
                         .wrap(wrapped)
@@ -3278,6 +3511,98 @@ mod tests {
         unfinished_math, whole_table_rows,
     };
     use nsh_base::text_view::{Block, Parser};
+
+    #[test]
+    fn application_chips_respect_inline_boundaries_and_the_protocol_filter() {
+        use super::{Inline, LinkConfig, prepare_document};
+
+        let cfg = LinkConfig {
+            continuous: true,
+            chips_only: false,
+            protocols: vec!["acme".into()],
+            render: true,
+            icon: false,
+            is_chip: None,
+            chip_urls: Some(["acme://team".into(), "file://team".into()].into()),
+        };
+        let source = "See [team](acme://team), acme://team, `acme://team`. \
+                      Keep `try acme://team`, acme://team#other, [acme://team](https://example.com) \
+                      and [wrong](acme://unknown). [file](file://team) [x](data:text) \
+                      [y](JavaScript:example) [z](vbscript:test) [u](other:test)\n\n```\nacme://team\n```";
+        let raw = Parser::new().markdown(source);
+        let doc = prepare_document(raw.clone(), Some(&cfg));
+        assert_eq!(doc.blocks[1], raw.blocks[1]);
+        let Block::Paragraph { content } = &doc.blocks[0] else {
+            panic!("expected a paragraph");
+        };
+        let chips = content
+            .iter()
+            .filter(|i| matches!(i, Inline::Custom(c) if c.name == "app-link"))
+            .count();
+        assert_eq!(chips, 3, "{content:?}");
+        assert_eq!(
+            content
+                .iter()
+                .filter(|i| matches!(i, Inline::Link { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(doc.blocks[0].plain_text().matches("[blocked]").count(), 5);
+        assert!(
+            content
+                .iter()
+                .any(|i| matches!(i, Inline::Code { code } if code == "try acme://team"))
+        );
+    }
+
+    #[test]
+    fn application_link_filter_also_covers_footnotes_and_read_only_text() {
+        use super::{Inline, LinkConfig, prepare_document};
+        let cfg = LinkConfig {
+            continuous: true,
+            chips_only: false,
+            protocols: vec!["acme".into()],
+            render: false,
+            icon: false,
+            is_chip: None,
+            chip_urls: Some(Default::default()),
+        };
+        let doc = prepare_document(
+            Parser::new().markdown(
+                "[info](acme://team)[^1]\n\n[^1]: [join](acme://invite) [file](file:///example)",
+            ),
+            Some(&cfg),
+        );
+        let Block::Paragraph { content } = &doc.blocks[0] else {
+            panic!("expected a paragraph");
+        };
+        assert!(matches!(content.first(), Some(Inline::Text { text }) if text == "info"));
+        let Block::Custom(note) = &doc.footnotes[0].children[0] else {
+            panic!("expected a source card");
+        };
+        assert_eq!(note.children[0].plain_text(), "join file [blocked]");
+    }
+
+    #[test]
+    fn streaming_application_links_wait_for_a_boundary() {
+        let protocols = ["acme".into()];
+        let hold = |s: &str| super::hold_application_url(s, &protocols).to_owned();
+        assert_eq!(hold("[team](acme:/"), "[team](");
+        assert_eq!(hold("See `acme://gro"), "See ");
+        assert_eq!(hold("See acme://group"), "See ");
+        assert_eq!(hold("See:acme://gro"), "See:");
+        assert_eq!(hold("See `acm"), "See ");
+        assert_eq!(hold("See acme://group."), "See acme://group.");
+        for source in [
+            "[team](acme://group)",
+            "`acme://group`",
+            "acme://group ",
+            "```\nacme://group",
+            "https://example.com",
+        ] {
+            assert_eq!(hold(source), source);
+        }
+    }
 
     #[test]
     fn long_runs_include_ideographs_until_whitespace() {
