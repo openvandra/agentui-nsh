@@ -2,7 +2,9 @@
 
 from collections import Counter
 from pathlib import Path
+import os
 import re
+import subprocess
 
 RULES = {
     "home directory": rb"(?:/(?:Users|home)/|[a-z]:[\\/]+Users[\\/]+)[^/\\\s]+",
@@ -22,8 +24,26 @@ def issues(path, data):
             yield name
 
 
+def git(*args):
+    return subprocess.check_output(("git", *args))
+
+
+# A later commit can hide what an earlier one published. Check each incoming
+# message and added line too. Trailers carry the contributor's own address.
+def commits(base, tip):
+    span = f"{base}..{tip}" if base.strip("0") else f"{tip}^!"
+    for commit in git("rev-list", span).decode().split():
+        message = git("show", "-s", "--format=%B", commit)
+        yield re.sub(rb"(?im)^(?:co-authored-by|signed-off-by):.*$", b"", message)
+        patch = git("show", "-m", "--format=", "--unified=0", "--no-renames", "--no-ext-diff", "--no-color", commit)
+        yield b"\n".join(line[1:] for line in patch.splitlines() if line.startswith(b"+"))
+
+
 def scan():
     found = Counter()
+    if tip := os.environ.get("TIP"):
+        for text in commits(os.environ.get("BASE", ""), tip):
+            found.update(issues(Path("commit"), text))
     for path in Path(".").rglob("*"):
         if path.parts[0] == ".git":
             continue
@@ -32,7 +52,7 @@ def scan():
         elif path.is_file():
             found.update(issues(path, path.read_bytes()))
     for rule, count in sorted(found.items()):
-        print(f"{rule} in {count} file(s)")
+        print(f"{rule} in {count} place(s)")
     return int(bool(found))
 
 

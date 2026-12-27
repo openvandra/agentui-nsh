@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 
 classify = runpy.run_path("scripts/ci-scope.py")["classify"]
-issues = runpy.run_path("scripts/ci-privacy.py")["issues"]
+privacy = runpy.run_path("scripts/ci-privacy.py")
+issues = privacy["issues"]
 
 
 def delta(path):
@@ -44,6 +45,22 @@ class Checks(unittest.TestCase):
         self.assertFalse(list(issues(Path("file"), b"sam@example.com")))
         self.assertFalse(list(issues(Path("file"), b"Contact sam@example.com.")))
         self.assertTrue(list(issues(Path("file"), b"sam@example.com" + b".invalid")))
+
+    def test_privacy_covers_each_commit(self):
+        private = b"/" + b"Users" + b"/sample"
+        trailer = b"\n\nCo-authored-by: Lee <lee@" + b"sample.invalid>"
+
+        def found(*responses):
+            with patch.object(subprocess, "check_output", side_effect=responses):
+                return [rule for text in privacy["commits"]("base", "tip") for rule in issues(Path("commit"), text)]
+
+        self.assertEqual(found(b"one", b"Edit" + trailer, b"+++ b/file\n+text\n-" + private), [])
+        added = b"+++ b/file\n+" + private
+        removed = b"+++ b/file\n-" + private
+        self.assertEqual(found(b"two one", b"Remove", removed, b"Add", added), ["home directory"])
+        self.assertEqual(found(b"one", b"From " + private, b""), ["home directory"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            found(subprocess.CalledProcessError(1, "git"))
 
 
 if __name__ == "__main__":

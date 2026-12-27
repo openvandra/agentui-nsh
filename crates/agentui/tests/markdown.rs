@@ -698,7 +698,9 @@ fn streaming_open_fence_search_reveals_and_keeps_highlight_after_closing() {
     app.wait_for("text:Finished.").unwrap();
     app.wait_for("text:/value30 = 30/").unwrap();
     assert_eq!(
-        app.screen().count("role:button[Show all 40 lines]").unwrap(),
+        app.screen()
+            .count("role:button[Show all 40 lines]")
+            .unwrap(),
         0
     );
     app.wait_until("closed fence highlight", Duration::from_secs(5), |s| {
