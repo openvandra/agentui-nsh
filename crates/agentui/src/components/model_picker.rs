@@ -2060,8 +2060,9 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
         effect(move || {
             let (room, own) = (tools.room.get(), tools.own.get());
             let level = tools.level.get_untracked();
-            match compact_at.get_untracked() {
-                Some((at, need)) if at != level || room >= need + 1.0 => compact_at.set(None),
+            // What another level needed says nothing about this one.
+            match compact_at.get_untracked().filter(|(at, _)| *at == level) {
+                Some((_, need)) if room >= need + 1.0 => compact_at.set(None),
                 None if room > 0.0 && own > room + 1.0 => compact_at.set(Some((level, own))),
                 _ => {}
             }
@@ -2082,12 +2083,6 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
         .min_w_0()
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
         .style_with(move |s| {
-            if let Some(t) = tools
-                && t.level.get() == 2
-                && t.room.get() > 0.0
-            {
-                return s.max_w(px(t.room.get()));
-            }
             if field.get() || class.with(Option::is_some) {
                 s
             } else {

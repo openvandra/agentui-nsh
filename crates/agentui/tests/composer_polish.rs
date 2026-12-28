@@ -1285,6 +1285,105 @@ fn kept_tools_measure_both_folds_and_leave_the_last_button_clickable() {
     app.wait_for("Presses: 3").unwrap();
 }
 
+#[component]
+fn KeptModelDemo() -> impl IntoElement {
+    let width = signal(1200.0f32);
+    let level = signal(0u8);
+    let presses = signal(0u32);
+    let resize = move |name: &'static str, size| {
+        nsh_base::button()
+            .test_id(name)
+            .child(name)
+            .on_press(move || width.set(size))
+    };
+    let models = vec![components::ModelGroup {
+        id: "group".into(),
+        label: "Group".into(),
+        models: vec![components::ModelOption {
+            id: "long".into(),
+            label: "A model whose name alone is wider than the whole narrow toolbar row".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }];
+    let tools = components::composer_tools()
+        .measure(true)
+        .keep(true)
+        .on_layout_change(move |event: &components::ComposerToolsEvent| {
+            let components::ComposerToolsEvent::LayoutChange(_, next) = event;
+            level.set(*next as u8);
+        })
+        .child(when(
+            move || level.get() < 1,
+            || view().w(px(120.0)).flex_shrink_0(),
+        ))
+        .child(when(
+            move || level.get() < 2,
+            || view().w(px(120.0)).flex_shrink_0(),
+        ))
+        .child(
+            components::composer_pinned().child(
+                components::model_picker()
+                    .test_id(Some("picker".into()))
+                    .groups(models)
+                    .value(Some("long".into())),
+            ),
+        )
+        .child(
+            nsh_base::button()
+                .test_id("fixed")
+                .w(px(90.0))
+                .flex_shrink_0()
+                .child("Fixed")
+                .on_press(move || presses.set(presses.get_untracked() + 1)),
+        );
+    view()
+        .p_4()
+        .gap_3()
+        .child(resize("small", 460.0))
+        .child(resize("large", 1200.0))
+        .child(
+            view().w(move || px(width.get())).child(
+                components::composer()
+                    .one_line(Some(false))
+                    .child(components::composer_editor())
+                    .child(
+                        components::composer_toolbar()
+                            .child(tools)
+                            .child(components::composer_submit()),
+                    ),
+            ),
+        )
+        .child(text(move || format!("Level: {}", level.get())))
+        .child(text(move || format!("Presses: {}", presses.get())))
+}
+
+#[test]
+fn a_long_model_name_gives_way_to_the_kept_tools_beside_it() {
+    let mut app =
+        start_with::<KeptModelDemo>(Idiom::Desktop, Os::MacOs, ColorScheme::Light, 1280.0, 720.0);
+    app.wait_for("Level: 0").unwrap();
+    let bounds = |app: &mut Headless, id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let full = bounds(&mut app, "id:picker").size.width.0;
+    app.press("id:small").unwrap();
+    app.wait_for("Level: 2").unwrap();
+    app.wait_for("label:Options").unwrap();
+    let picker = bounds(&mut app, "id:picker");
+    let fixed = bounds(&mut app, "id:fixed");
+    let options = bounds(&mut app, "label:Options");
+    assert!(picker.size.width.0 < full && picker.size.width.0 > 90.0);
+    assert!((fixed.size.width.0 - 90.0).abs() < 1.0);
+    assert!(picker.origin.x.0 + picker.size.width.0 <= fixed.origin.x.0);
+    assert!(fixed.origin.x.0 + fixed.size.width.0 <= options.origin.x.0);
+    app.press("id:fixed").unwrap();
+    app.wait_for("Presses: 1").unwrap();
+    app.press("id:large").unwrap();
+    app.wait_for("Level: 0").unwrap();
+    app.wait_for_gone("label:Options", Duration::from_secs(2))
+        .unwrap();
+    assert!((bounds(&mut app, "id:picker").size.width.0 - full).abs() < 1.0);
+}
+
 // 14. Completion: Sparkles mark, Escape dismisses before stopping, Tab accepts even in fence
 #[component]
 fn CompletionDemo() -> impl IntoElement {

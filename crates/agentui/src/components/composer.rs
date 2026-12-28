@@ -5176,22 +5176,45 @@ fn measured_tools(
             f64::from(level),
         ));
     });
-    let hidden = move || composer.compact.get() || composer.voice.active();
+    let hidden = computed(move || composer.compact.get() || composer.voice.active());
+    provide_context(FoldedTrigger {
+        hidden,
+        button: composer.sheet_trigger,
+    });
+    let desktop = is_desktop();
     view()
         .flex_1()
         .min_w_0()
         // Clip at the available room but measure the children's intrinsic
-        // width at every level, including after the first group folds.
+        // width while a group can still fold.
         .style_when(move || keep, |s| s.flex_row().overflow_hidden())
-        .accessibility_elements_hidden(hidden)
-        .style_when(hidden, |s| s.hidden())
+        .accessibility_elements_hidden(move || hidden.get())
+        // As ComposerTools: a desktop overlay needs its host laid out.
+        .style_when(
+            move || hidden.get(),
+            move |s| {
+                if desktop {
+                    s.absolute().size_0().invisible().overflow_hidden()
+                } else {
+                    s.hidden()
+                }
+            },
+        )
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(if keep { 2.0 } else { 8.0 }))
-                .flex_shrink_0()
+                // Nothing is left to fold at the last step: what can
+                // truncate gives way to the tools that stay.
+                .style_with(move |s| {
+                    if keep && composer.fold_level.get() == 2 {
+                        s.flex_shrink(1.0).min_w_0()
+                    } else {
+                        s.flex_shrink_0()
+                    }
+                })
                 .self_start()
                 .on_layout(move |b: &Bounds<Points>| own.set(b.size.width.0))
                 .child(children),
