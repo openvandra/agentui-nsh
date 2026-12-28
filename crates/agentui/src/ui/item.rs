@@ -341,7 +341,7 @@ pub fn Item(props: ItemProps, cx: Scope<ItemEvent>) -> impl IntoElement {
             )
             .otherwise(move || {
                 when(props.pressable, move || {
-                    nsh_base::button()
+                    crate::press::button()
                         .accessibility_label(props.label)
                         .disabled(props.disabled)
                         .selected(props.selected)

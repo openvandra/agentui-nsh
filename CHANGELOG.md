@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.1.43
+
+- Added `A2uiSurface` (`agentui::components::a2ui_surface`) to render bounded,
+  untrusted A2UI v1.0 form streams (`Text`, `Row`, `Column`, `Card`, `Divider`,
+  `Button`, `CheckBox`, `ChoicePicker`, `TextField`) and read-only
+  `urn:agentui:data:1` tables and charts, with local edit state, validation,
+  batch recovery, action origin badges, and gallery coverage (see
+  [docs/a2ui.md](docs/a2ui.md)).
+- Added `ActivityDivider` (`agentui::activity_divider::ActivityDivider`) to
+  display an inline running or paused activity divider with a shimmer band and
+  elapsed timer.
+- Made `AgentRequest` cards scroll internally (falling back to whole-card
+  scrolling on short viewports) with a pinned `footer` slot, allowed
+  `AgentAppDock` and `ComposerTakeover` to shrink within the viewport, and
+  paused nested `Questionnaire` keyboard shortcuts while the card is folded or
+  hidden.
+- Pinned `AgentAppSidebar` and `AgentAppConversationRow` status marks to a
+  fixed trailing 16pt column that crossfades in place with the desktop More
+  button and shows the status text as the More button tooltip without shifting
+  titles or timestamps.
+- Added `compactChildren` (`compact_children`), `stoppedMs`, `keepVisible`,
+  `localStatus`, `moreConversations`, and `subconversationStatus` to
+  `AgentAppSidebar` to show active, current, and recent child conversations
+  inline, roll up collapsed subconversation statuses separately from a row's
+  own status, and defer row reordering during pointer, touch, or scroll
+  interaction while keeping `collapse_completed_children` and `completed`.
+- Added `parse_tagged_markdown` (`MarkdownTag`) and `MarkdownLinkNode.literal`
+  so callers can attach exact plain-text inline tags and link labels over raw
+  Markdown while preserving code blocks, escapes, and image alt text.
+- Improved `MessageScroller` reading-position stability and part tracking by
+  adding `followOnDisjoint`, `MessageScrollerNear.initiallyNear`,
+  `AgentTurn.scroller`, `MessageScrollerMethods::follow_end` and
+  `restore_item`, and `intent`, `item`, and `following` on
+  `MessageScrollerState`.
+- Updated `ComposerQueue` to show image thumbnails first on desktop and phone
+  shelves, render image thumbnails in the queue manager, filter by sender as
+  well as body text, and include sender context in move/remove announcements.
+- Added global text-input focus tracking so `ComposerTakeover` and
+  `Questionnaire` no longer steal focus while another text field is active.
+- Applied consistent pointer, default, and not-allowed cursors across
+  interactive buttons, menu items, choices, pickers, links, and actionable
+  labels.
+- Fixed `RadioGroup` indicator centering, `Label` line-box height for
+  descenders, and desktop `MessageMention` hit testing inside selectable prose.
+- Extended edge-to-edge safe-area handling, bottom menu sheet padding,
+  single-line composer tap targets, and custom model placeholder contrast to
+  Android phones, tablets, and foldables.
+- **Breaking for Rust apps** that construct exhaustive struct literals without
+  `..Default::default()`:
+  - `MessageScrollerState` adds `intent`, `item`, and `following`, and
+    `MessageScrollerPosition` adds `intent`.
+  - `AppConversation` adds `stopped_ms`, `keep_visible`, and `local_status`,
+    and `AgentAppSidebarLabels` adds `more_conversations` and
+    `subconversation_status`.
+  - `MarkdownLinkNode` adds `literal`, `sidebar_rows::Input` adds `compact`,
+    and `sidebar_rows::Line` adds `folded_status`, `more`, and `stem`.
+
 ## 0.1.42
 
 - AgentApp lays itself out for a foldable iPhone. Open, the sidebar and the

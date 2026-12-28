@@ -154,7 +154,7 @@ pub fn NavigationMenuTrigger(
     props: NavigationMenuTriggerProps,
     cx: Scope<NavigationMenuTriggerEvent>,
 ) -> impl IntoElement {
-    nsh_base::button()
+    crate::press::button()
         .disabled(props.disabled)
         .on_press(move || cx.emit(NavigationMenuTriggerEvent::Press))
         .accessibility_label(props.accessibility_label)

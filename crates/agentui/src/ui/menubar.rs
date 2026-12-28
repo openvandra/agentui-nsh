@@ -81,7 +81,7 @@ pub fn MenubarTrigger(
     cx: Scope<MenubarTriggerEvent>,
 ) -> impl IntoElement {
     crate::popup::menubar_trigger(props.disabled);
-    nsh_base::button()
+    crate::press::button()
         .disabled(props.disabled)
         .on_press(move || cx.emit(MenubarTriggerEvent::Press))
         .accessibility_label(props.accessibility_label)
@@ -348,7 +348,7 @@ pub fn MenubarCheckboxItem(
     cx: Scope<MenubarCheckboxItemEvent>,
 ) -> impl IntoElement {
     let checked_own = signal(untracked(|| props.default_checked.get()));
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .indicator_class(crate::popup::indicator_class(
             "absolute left-2 flex size-4 items-center justify-center",
         ))
@@ -484,7 +484,7 @@ pub fn MenubarRadioItem(props: MenubarRadioItemProps) -> impl IntoElement {
         props.disabled.get() || group.is_some_and(|g| g.disabled.is_some_and(|d| d.get()))
     });
     crate::ink::provide_size(16.0);
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .role(Some(AccessibilityRole::MenuItemRadio))
         .indicator_class(crate::popup::indicator_class(
             "absolute left-2 flex size-4 items-center justify-center",

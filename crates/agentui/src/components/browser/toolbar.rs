@@ -321,6 +321,7 @@ pub fn PageToolbar(props: PageToolbarProps, cx: Scope<PageToolbarEvent>) -> impl
 
     let draft = signal(untracked(|| location.get()));
     let focused = signal(false);
+    crate::text_input::track_focus(move || focused.get() && editable.get());
     let keyboard_ring = signal(false);
     let pointer_down = signal(false);
     let opened = signal(false);
@@ -679,7 +680,7 @@ pub fn StartPage(props: StartPageProps, cx: Scope<StartPageEvent>) -> impl IntoE
                                 ),
                             )
                             .child(
-                                nsh_core::element::input()
+                                crate::text_input::tracked_input()
                                     .test_id("browser-address")
                                     .label(move || labels().address)
                                     .placeholder(move || labels().address_placeholder.to_string())

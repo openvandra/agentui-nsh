@@ -370,7 +370,7 @@ pub fn UsageSummary(props: UsageSummaryProps, cx: Scope<UsageSummaryEvent>) -> i
             |a: &UsageAmount| a.unit.clone(),
             move |a, _| amount_text(move || a.get(), move || labels.get()),
         ));
-    let trigger = nsh_base::button()
+    let trigger = crate::press::button()
         .accessibility_label(name)
         .expanded(move || details().then(open))
         .disabled(move || !details())

@@ -1,7 +1,7 @@
 //! AgentApp on a foldable phone: a phone's layout on the outer screen, the
 //! sidebar and the conversation each on their half of the inner one, and
 //! nothing lost as it opens, bends, turns and closes. Beside it, what must
-//! stay as it was: an iPhone on its side, an Android phone, an iPad.
+//! stay as it was: an iPhone on its side, an iPad and screens without side insets.
 
 use agentui::{components, ui};
 use nsh_core::platform::{
@@ -113,8 +113,11 @@ fn Page() -> impl IntoElement {
                         components::agent_app_header()
                             .title(Some(SharedString::from("Review app")))
                             .actions(|_: &components::ActionsPlace| {
+                                // Center actions of different heights as the app does.
                                 view()
                                     .flex_row()
+                                    .items_center()
+                                    .gap_1()
                                     .child(components::agent_app_panel_trigger())
                                     .child(
                                         ui::dropdown_menu()
@@ -363,7 +366,7 @@ fn an_upright_iphone_an_android_phone_and_an_ipad_are_as_wide_as_before() {
 
     let mut app = start::<Page>(Idiom::Phone, Os::Android, (874.0, 402.0));
     app.wait_for(TOGGLE).unwrap();
-    sides(&mut app, 40.0, 40.0);
+    sides(&mut app, 0.0, 0.0);
     let main = at(&app, MAIN);
     assert_eq!((main.0, main.2), (0.0, 874.0));
 
@@ -372,6 +375,42 @@ fn an_upright_iphone_an_android_phone_and_an_ipad_are_as_wide_as_before() {
     sides(&mut app, 0.0, 20.0);
     assert_eq!(at(&app, MAIN).0, 316.0);
     assert!(at(&app, MAIN).2 > 1160.0, "{:?}", at(&app, MAIN));
+}
+
+#[test]
+fn android_respects_system_insets_on_the_phone_and_the_inner_screen() {
+    let mut phone = start::<Page>(Idiom::Phone, Os::Android, (874.0, 402.0));
+    phone.wait_for(TOGGLE).unwrap();
+    sides(&mut phone, 40.0, 40.0);
+    let main = at(&phone, MAIN);
+    assert_eq!((main.0, main.2), (40.0, 834.0));
+    sides(&mut phone, 0.0, 0.0);
+    let main = at(&phone, MAIN);
+    assert_eq!((main.0, main.2), (0.0, 874.0));
+
+    let mut inner = start::<Page>(Idiom::Pad, Os::Android, (800.0, 902.0));
+    inner.wait_for("id:composer").unwrap();
+    sides(&mut inner, 24.0, 40.0);
+    for part in [MAIN, "id:agent-app-titlebar", "id:more", "id:composer"] {
+        between(&inner, part, 24.0, 760.0);
+        let bounds = at(&inner, part);
+        assert!(bounds.1 >= 20.0 && bounds.3 <= 868.0, "{part}: {bounds:?}");
+    }
+}
+
+#[component]
+fn InsetPage() -> impl IntoElement {
+    view().size_full().pt(px(20.0)).pb(px(34.0)).child(page())
+}
+
+#[test]
+fn android_pad_does_not_apply_the_hosts_insets_twice() {
+    let mut app = start::<InsetPage>(Idiom::Pad, Os::Android, (800.0, 902.0));
+    app.wait_for("id:composer").unwrap();
+    let before = at(&app, MAIN);
+    assert!(before.1 >= 20.0 && before.3 <= 868.0, "{before:?}");
+    sides(&mut app, 0.0, 0.0);
+    assert_eq!(at(&app, MAIN), before);
 }
 
 #[test]

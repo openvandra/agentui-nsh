@@ -336,7 +336,7 @@ pub fn PlanCard(props: PlanCardProps, cx: Scope<PlanCardEvent>) -> impl IntoElem
         };
         view()
             .child(
-                nsh_base::button()
+                crate::press::button()
                     .element_ref(&row)
                     .expanded(move || Some(open.get()))
                     .on_press(toggle)

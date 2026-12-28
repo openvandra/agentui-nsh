@@ -125,6 +125,226 @@ pub struct MarkdownHeading {
     pub layout: Option<MarkdownHeadingLayout>,
 }
 
+/// An application-defined range in source order. Offsets use UTF-16, as in
+/// MarkdownMatch. Without a label or URL the range is entirely literal.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct MarkdownTag {
+    /// First code unit.
+    pub start: usize,
+    /// First code unit after the element.
+    pub end: usize,
+    /// Plain text, never interpreted as markup.
+    pub label: Option<String>,
+    /// Optional destination subject to the ordinary link policy.
+    pub url: Option<String>,
+}
+
+struct InlineTags {
+    open: String,
+    close: String,
+    elements: Vec<(String, MarkdownTag)>,
+}
+
+fn literal_tag(text: &str) -> Inline {
+    Inline::Custom(CustomNode::new("tag-literal").with_text(text))
+}
+
+impl InlineTags {
+    // A paired inline element, even alone on a line, cannot open a type 7
+    // HTML block. Its attributes contain no Markdown delimiters. Only our
+    // parser sees this spelling, never the document or the link renderer.
+    fn read(source: &str, tags: Vec<MarkdownTag>) -> (String, Self) {
+        use std::{collections::hash_map::RandomState, fmt::Write, hash::BuildHasher};
+        let name = format!("x-inline-{:016x}", RandomState::new().hash_one(()));
+        let mut result = Self {
+            open: format!("<{name} i="),
+            close: format!("</{name}>"),
+            elements: Vec::with_capacity(tags.len()),
+        };
+        let mut input = String::new();
+        let mut at = 0;
+        let mut chars = source.char_indices().peekable();
+        let mut byte = |target: usize| {
+            while at < target {
+                at += chars.next()?.1.len_utf16();
+            }
+            (at == target).then(|| chars.peek().map_or(source.len(), |c| c.0))
+        };
+        let mut last = 0;
+        for mut tag in tags {
+            let (Some(start), Some(end)) = (byte(tag.start), byte(tag.end)) else {
+                continue;
+            };
+            if start >= end {
+                continue;
+            }
+            // A Markdown escape belongs to prose. In verbatim contexts it
+            // belongs to the source and must survive as well.
+            let gap = &source[last..start];
+            let escaped = gap.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+            if escaped {
+                tag.label = Some(source[start..end].to_string());
+                tag.url = None;
+            }
+            let start = start - usize::from(escaped);
+            input.push_str(&source[last..start]);
+            write!(
+                input,
+                "{}{}>{}",
+                result.open,
+                result.elements.len(),
+                result.close
+            )
+            .unwrap();
+            result.elements.push((source[start..end].to_string(), tag));
+            last = end;
+        }
+        input.push_str(&source[last..]);
+        (input, result)
+    }
+
+    fn element(&self, value: &str) -> Option<&(String, MarkdownTag)> {
+        let index = value
+            .strip_prefix(&self.open)?
+            .strip_suffix('>')?
+            .parse::<usize>()
+            .ok()?;
+        self.elements.get(index)
+    }
+
+    fn contains_element(&self, node: &mdast::Node) -> bool {
+        matches!(node, mdast::Node::Html(h) if self.element(&h.value).is_some())
+            || node
+                .children()
+                .is_some_and(|nodes| nodes.iter().any(|n| self.contains_element(n)))
+    }
+
+    fn original(&self, value: &str) -> String {
+        let mut text = String::new();
+        let mut last = 0;
+        for (at, _) in value.match_indices(&self.open) {
+            if let Some((open, _)) = value[at..].split_once(&self.close)
+                && let Some((raw, _)) = self.element(open)
+            {
+                text.push_str(&value[last..at]);
+                text.push_str(raw);
+                last = at + open.len() + self.close.len();
+            }
+        }
+        text.push_str(&value[last..]);
+        text
+    }
+}
+
+impl MarkdownPlugin for InlineTags {
+    fn name(&self) -> &str {
+        "inline-tags"
+    }
+
+    fn block(&self, node: &mdast::Node, _: &mut ParseContext<'_>) -> Option<Block> {
+        match node {
+            mdast::Node::Html(h) => {
+                let mut content = Vec::new();
+                for line in self.original(&h.value).split('\n') {
+                    if !content.is_empty() {
+                        content.push(Inline::Break)
+                    }
+                    content.push(literal_tag(line));
+                }
+                Some(Block::paragraph(content))
+            }
+            mdast::Node::Code(c) => {
+                let mut block = nsh_base::text_view::CodeBlock::default();
+                let fields = [c.lang.as_deref(), c.meta.as_deref()].map(Option::unwrap_or_default);
+                let info = self.original(&fields.join(" "));
+                let mut parts = info.splitn(2, char::is_whitespace);
+                block.language = parts.next().filter(|s| !s.is_empty()).map(str::to_owned);
+                block.meta = parts.next().filter(|s| !s.is_empty()).map(str::to_owned);
+                block.code = self.original(&c.value);
+                Some(Block::CodeBlock(block))
+            }
+            _ => None,
+        }
+    }
+
+    fn inline(&self, node: &mdast::Node, cx: &mut ParseContext<'_>) -> Option<Inline> {
+        match node {
+            mdast::Node::Html(h) if h.value == self.close => Some(Inline::text("")),
+            mdast::Node::Html(h) => {
+                let Some((raw, tag)) = self.element(&h.value) else {
+                    return Some(literal_tag(&self.original(&h.value)));
+                };
+                Some(match &tag.url {
+                    Some(url) => Inline::Link {
+                        url: url.clone(),
+                        title: None,
+                        content: vec![
+                            tag.label
+                                .as_deref()
+                                .map_or_else(|| Inline::text(url), literal_tag),
+                        ],
+                    },
+                    None => literal_tag(tag.label.as_deref().unwrap_or(raw)),
+                })
+            }
+            // Only an element in the link's visible children owns its
+            // destination. A code sample or link title leaves the link intact.
+            mdast::Node::Link(_) | mdast::Node::LinkReference(_) if self.contains_element(node) => {
+                let content = cx.inlines(node.children()?);
+                Some(Inline::Custom(
+                    CustomNode::new("tag-group").with_content(content),
+                ))
+            }
+            mdast::Node::InlineCode(c) if c.value.contains(&self.open) => Some(Inline::Code {
+                code: self.original(&c.value),
+            }),
+            mdast::Node::Image(i) if i.alt.contains(&self.open) => {
+                Some(literal_tag(&self.original(&i.alt)))
+            }
+            mdast::Node::ImageReference(i) if i.alt.contains(&self.open) => {
+                Some(literal_tag(&self.original(&i.alt)))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn parse_tagged(
+    source: &str,
+    protocols: &[SharedString],
+    tags: Vec<MarkdownTag>,
+    streaming: bool,
+) -> Document {
+    let (input, parser) = if tags.is_empty() {
+        (source.to_owned(), Parser::new())
+    } else {
+        let (input, elements) = InlineTags::read(source, tags);
+        (input, Parser::new().plugin(elements))
+    };
+    let prose = if streaming {
+        hold_application_url(whole_table_rows(&input), protocols)
+    } else {
+        &input
+    };
+    // The caller has already withheld unfinished elements. A remaining
+    // bare '<' on the last line can be literal (including in a complete
+    // link title). The generic tag repair would truncate the line there.
+    let streaming = streaming
+        && !prose
+            .rsplit_once('<')
+            .is_some_and(|(_, tail)| !tail.contains(['>', '\n']));
+    parser
+        .options(MarkdownOptions {
+            html: false,
+            images: false,
+            alerts: false,
+            math: false,
+            streaming,
+            ..Default::default()
+        })
+        .markdown(prose)
+}
+
 /// A link passed to `renderLink`.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct MarkdownLinkNode {
@@ -132,6 +352,8 @@ pub struct MarkdownLinkNode {
     pub url: SharedString,
     /// Its plain text.
     pub text: SharedString,
+    /// An application supplied this exact label.
+    pub literal: bool,
 }
 
 /// The colors a diagram is drawn in (agentui's `renderDiagram` theme): the
@@ -965,6 +1187,7 @@ fn reveal_markdown_code(
 
 /// Link transform configuration for [`prepare_document`].
 struct LinkConfig {
+    next_link: Cell<usize>,
     continuous: bool,
     chips_only: bool,
     protocols: Vec<String>,
@@ -1115,6 +1338,10 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
                 consumed = 0;
             }
             match node {
+                Inline::Custom(c) if c.name == "tag-literal" => out.push(Inline::text(c.text)),
+                Inline::Custom(c) if c.name == "tag-group" => {
+                    out.extend(transform_inlines(c.content, false, link_cfg));
+                }
                 Inline::FootnoteReference { label, index } => {
                     let mut c = CustomNode::new("citation");
                     c.attributes.insert("label".into(), label);
@@ -1197,6 +1424,7 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
                     title,
                     content,
                 } => {
+                    let literal = matches!(content.as_slice(), [Inline::Custom(c)] if c.name == "tag-literal");
                     let content = transform_inlines(content, true, link_cfg);
                     if let Some(cfg) = link_cfg {
                         let scheme = url_scheme(&url);
@@ -1234,7 +1462,13 @@ fn prepare_document(mut document: Document, link_cfg: Option<&LinkConfig>) -> Do
                             } else {
                                 String::new()
                             };
-                            let mut c = CustomNode::new("app-link");
+                            let index = cfg.next_link.get();
+                            cfg.next_link.set(index + 1);
+                            let mut c = CustomNode::new("app-link")
+                                .with_attribute("index", index.to_string());
+                            if literal {
+                                c.attributes.insert("literal".into(), String::new());
+                            }
                             c.attributes.insert("url".into(), url);
                             c.attributes.insert("punctuation".into(), punctuation);
                             c.content = content;
@@ -2576,7 +2810,7 @@ impl MarkdownPlugin for InlineAdornments {
                     view()
                         .align_text_top()
                         .child(
-                            nsh_base::button()
+                            crate::press::button()
                                 .role(AccessibilityRole::Link)
                                 .accessibility_label(move || {
                                     Some(SharedString::from(format!(
@@ -2616,10 +2850,23 @@ impl MarkdownPlugin for InlineAdornments {
                 let plain = SharedString::from(Block::paragraph(node.content.clone()).plain_text());
                 let chip_tid =
                     untracked(|| self.test_id.get()).map(|tid| format!("{tid}:chip-link"));
-                let key = format!("link:{url}:{plain}");
+                let index = node
+                    .attributes
+                    .get("index")
+                    .map(String::as_str)
+                    .unwrap_or("0");
+                let literal = node.attributes.contains_key("literal");
+                let key = format!("link:{index}:{literal}:{}:{url}{plain}", url.len());
                 let rendered = untracked(|| self.render_link.get()).map(|r| {
-                    r.render(key, MarkdownLinkNode { url, text: plain })
-                        .into_element()
+                    r.render(
+                        key,
+                        MarkdownLinkNode {
+                            url,
+                            text: plain,
+                            literal,
+                        },
+                    )
+                    .into_element()
                 });
                 Some(
                     view()
@@ -2918,6 +3165,7 @@ pub fn Markdown(props: MarkdownProps, cx: Scope<MarkdownEvent>) -> impl IntoElem
                 && prose.with(|s| s.contains(['[', '<', '@']) || s.contains("://")))
             || props.link_icon.with(Option::is_some);
         let link_cfg = (has_links || props.continuous.get()).then(|| LinkConfig {
+            next_link: Cell::new(0),
             continuous: props.continuous.get(),
             chips_only: props.chips_only.get(),
             protocols: props
@@ -3337,7 +3585,7 @@ fn markdown_diagram(
                             move || drawn.with(Option::is_some),
                             move || {
                                 // agentui's ghost icon-sm button with `aria-pressed`.
-                                nsh_base::toggle()
+                                crate::press::control(nsh_base::toggle())
                                     .pressed(move || show_code.get())
                                     .on_change(move |v: &bool| show_code.set(*v))
                                     .accessibility_label(move || Some(labels.get().show_code))
@@ -3443,7 +3691,7 @@ fn markdown_code_block(
                                 .child(when(long, move || {
                                     // agentui's ghost icon-sm button with `aria-pressed`.
                                     let label = actions.wrap_label;
-                                    nsh_base::toggle()
+                                    crate::press::control(nsh_base::toggle())
                                         .pressed(wrapped)
                                         .on_change(move |v: &bool| wrapping.set(Some(*v)))
                                         .accessibility_label(move || Some(label.get()))
@@ -3513,10 +3761,285 @@ mod tests {
     use nsh_base::text_view::{Block, Parser};
 
     #[test]
+    fn tagged_markdown_keeps_original_code_and_image_labels() {
+        use super::{MarkdownTag, parse_tagged};
+        let html = r#"<item-ref title="A &amp; B"/>"#;
+        let source = format!(
+            "{html}\n```html\n{html}\n```\n\n`<item-ref title=\"cut`\n`{html}`\n\n![see {html}](cid:missing) [^a]\n\n[^a]: {html}"
+        );
+        let tags = source
+            .match_indices(html)
+            .map(|(start, _)| MarkdownTag {
+                start,
+                end: start + html.len(),
+                label: Some("A & B".into()),
+                url: Some("acme://item".into()),
+            })
+            .collect();
+        let doc = parse_tagged(&source, &[], tags, false);
+        assert_eq!(doc.blocks[0].plain_text(), "A & B");
+        assert_eq!(doc.blocks[1].plain_text().trim_end(), html);
+        assert_eq!(
+            doc.blocks[2].plain_text(),
+            format!("<item-ref title=\"cut {html}")
+        );
+        assert!(
+            doc.blocks[3]
+                .plain_text()
+                .starts_with(&format!("see {html}"))
+        );
+        assert_eq!(doc.footnotes[0].children[0].plain_text(), "A & B");
+        let start = source.find("```html\n").unwrap() + 8;
+        let mapped = reveal_markdown_code(
+            doc,
+            &source,
+            MarkdownMatch {
+                start,
+                end: start + 3,
+            },
+        );
+        assert!(matches!(&mapped.document.blocks[1], Block::CodeBlock(c) if c.id.is_some()));
+    }
+
+    #[test]
+    fn source_ranges_cover_unicode_escapes_and_literal_contexts() {
+        use super::{MarkdownTag, parse_tagged};
+        let raw = r#"<item-ref -x="1" name="![cut"/>"#;
+        let source = format!(
+            "🌱 <x-inline0 i=0></x-inline0> {raw} done\n\n\\{raw}\n\n<pre>\n{raw}\n</pre>\n\n![`{raw}`](missing)"
+        );
+        let tags = source
+            .match_indices(raw)
+            .map(|(at, _)| {
+                let start = source[..at].encode_utf16().count();
+                MarkdownTag {
+                    start,
+                    end: start + raw.len(),
+                    label: Some("![cut".into()),
+                    url: Some("acme://item".into()),
+                }
+            })
+            .collect::<Vec<_>>();
+        for streaming in [true, false] {
+            let doc = parse_tagged(&source, &[], tags.clone(), streaming);
+            assert_eq!(
+                doc.blocks[0].plain_text(),
+                "🌱 <x-inline0 i=0></x-inline0> ![cut done"
+            );
+            assert_eq!(doc.blocks[1].plain_text(), raw);
+            assert_eq!(doc.blocks[2].plain_text(), format!("<pre>\n{raw}\n</pre>"));
+            assert_eq!(doc.blocks[3].plain_text(), raw);
+        }
+    }
+
+    #[test]
+    fn image_labels_cannot_restore_elements_from_decoded_text() {
+        use super::{MarkdownTag, parse_tagged};
+        let raw = r#"<item-ref title="Secret"/>"#;
+        let fake = "&lt;x-inline0 i=0&gt;&lt;/x-inline0&gt;";
+        let numeric = "&#60;&#120;-inline&#49; i=0&#62;&#60;/&#x78;-inline1&#62;";
+        let source =
+            format!("{raw} ![{fake}](missing) ![{numeric} `{raw}`][pic]\n\n[pic]: missing");
+        let tags = source
+            .match_indices(raw)
+            .map(|(start, _)| MarkdownTag {
+                start,
+                end: start + raw.len(),
+                label: Some("Secret".into()),
+                url: Some("acme://one".into()),
+            })
+            .collect::<Vec<_>>();
+        for live in [true, false] {
+            let doc = parse_tagged(&source, &[], tags.clone(), live);
+            assert_eq!(
+                doc.blocks[0].plain_text(),
+                format!("Secret <x-inline0 i=0></x-inline0> <x-inline1 i=0></x-inline1> {raw}")
+            );
+        }
+    }
+
+    #[test]
+    fn tagged_image_titles_leave_only_alt_text() {
+        use super::{Inline, MarkdownTag, parse_tagged};
+        let raw = r#"<item-ref uri="acme://one" title="Ref"/>"#;
+        for (alt, url) in [
+            ("Tracker", "https://example.test/pixel.png"),
+            (
+                "Important text",
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            ),
+        ] {
+            let source = format!("![{alt}]({url} '{raw}')");
+            let start = source.find(raw).unwrap();
+            let tag = MarkdownTag {
+                start,
+                end: start + raw.len(),
+                label: Some("Ref".into()),
+                url: Some("acme://one".into()),
+            };
+            for live in [true, false] {
+                let doc = parse_tagged(&source, &[], vec![tag.clone()], live);
+                let [Block::Paragraph { content }] = doc.blocks.as_slice() else {
+                    panic!("{doc:?}")
+                };
+                assert!(
+                    matches!(content.as_slice(), [Inline::Text { text }] if text == alt),
+                    "{content:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tagged_names_from_an_earlier_parse_are_author_text() {
+        use super::{InlineTags, MarkdownTag, parse_tagged};
+        let raw = r#"<item-ref uri="acme://one" title="Before"/>"#;
+        let tag = MarkdownTag {
+            start: 0,
+            end: raw.len(),
+            label: Some("Before".into()),
+            url: Some("acme://one".into()),
+        };
+        let (old, _) = InlineTags::read(raw, vec![tag.clone()]);
+        let source = format!("{raw} ![{old}](cid:missing)");
+        let doc = parse_tagged(&source, &[], vec![tag], false);
+        assert_eq!(doc.blocks[0].plain_text(), format!("Before {old}"));
+    }
+
+    #[test]
+    fn tagged_fence_info_is_restored_before_splitting() {
+        use super::{MarkdownTag, parse_tagged};
+        let raw = "<item-ref uri=\"acme://one\" title=\"A B\"/>";
+        for (info, language, meta) in [
+            (raw, Some("<item-ref"), Some(&raw["<item-ref ".len()..])),
+            ("ts title=\"A B\"", Some("ts"), Some("title=\"A B\"")),
+            ("rust", Some("rust"), None),
+            ("", None, None),
+        ] {
+            let source = format!("~~~{info}\n{raw}\n~~~");
+            let tags = source
+                .match_indices(raw)
+                .map(|(start, _)| MarkdownTag {
+                    start,
+                    end: start + raw.len(),
+                    label: Some("A B".into()),
+                    url: Some("acme://one".into()),
+                })
+                .collect::<Vec<_>>();
+            for live in [true, false] {
+                let doc = parse_tagged(&source, &[], tags.clone(), live);
+                let [Block::CodeBlock(code)] = doc.blocks.as_slice() else {
+                    panic!("{doc:?}")
+                };
+                assert_eq!(code.language.as_deref(), language);
+                assert_eq!(code.meta.as_deref(), meta);
+                assert_eq!(code.code.trim_end(), raw);
+            }
+        }
+    }
+
+    #[test]
+    fn flattened_image_text_preserves_literal_markup_and_the_real_example() {
+        use super::{MarkdownTag, parse_tagged};
+        let alt = "&lt;x-*inline0* i=0&gt;&lt;/x-*inline0*&gt;";
+        let raw = "<item-ref/>";
+        let source = format!("![{alt} then `{raw}`](missing 'another {raw}')");
+        let tags = source
+            .match_indices(raw)
+            .map(|(start, _)| MarkdownTag {
+                start,
+                end: start + raw.len(),
+                label: Some("Label".into()),
+                url: None,
+            })
+            .collect();
+        let doc = parse_tagged(&source, &[], tags, false);
+        assert_eq!(
+            doc.blocks[0].plain_text(),
+            format!("<x-inline0 i=0></x-inline0> then {raw}")
+        );
+    }
+
+    #[test]
+    fn literal_angle_in_a_link_title_does_not_start_a_streaming_tag() {
+        let source = r#"[open](acme://target "<item-ref")"#;
+        let doc = super::parse_tagged(source, &[], vec![], true);
+        assert_eq!(doc, super::parse_tagged(source, &[], vec![], false));
+        assert!(
+            matches!(&doc.blocks[0], Block::Paragraph{content} if matches!(content.as_slice(),[super::Inline::Link{url,..}] if url=="acme://target"))
+        );
+    }
+
+    #[test]
+    fn tags_cannot_inherit_a_link_or_linkify_a_literal() {
+        use super::{Inline, LinkConfig, MarkdownTag, parse_tagged, prepare_document};
+        let cfg = LinkConfig {
+            next_link: Default::default(),
+            continuous: true,
+            chips_only: true,
+            protocols: vec!["acme".into()],
+            render: true,
+            icon: false,
+            is_chip: None,
+            chip_urls: Some(["acme://one".into(), "acme://two".into()].into()),
+        };
+        let a = "<item-ref x=\"1\"/>";
+        let b = "<item-ref x=\"2\"/>";
+        let broken = "[note]: <item-ref uri=\"acme://one\" x=\"**cut** &amp; [x](acme://two)";
+        let source =
+            format!("[{a}{b}](acme://two) {a}\n\n| ref |\n| --- |\n| {a}{a} |\n\n{broken}");
+        let label = "[x](acme://two) | **b**";
+        let tags = source
+            .match_indices("<item-ref")
+            .map(|(start, _)| {
+                let rest = &source[start..];
+                let (len, label, url) = if rest.starts_with(a) {
+                    (a.len(), Some(label.into()), Some("acme://one".into()))
+                } else if rest.starts_with(b) {
+                    (b.len(), Some("acme://one".into()), None)
+                } else {
+                    (rest.len(), None, None)
+                };
+                MarkdownTag {
+                    start,
+                    end: start + len,
+                    label,
+                    url,
+                }
+            })
+            .collect();
+        let doc = prepare_document(parse_tagged(&source, &[], tags, false), Some(&cfg));
+        let Block::Paragraph { content } = &doc.blocks[0] else {
+            panic!()
+        };
+        let chips: Vec<_> = content
+            .iter()
+            .filter_map(|i| match i {
+                Inline::Custom(c) if c.name == "app-link" => Some(&c.attributes),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(chips.len(), 2);
+        assert!(chips.iter().all(|attrs| attrs["url"] == "acme://one"));
+        assert_ne!(chips[0]["index"], chips[1]["index"]);
+        assert_eq!(
+            doc.blocks[0].plain_text(),
+            format!("{label}acme://one {label}")
+        );
+        let Block::Table(table) = &doc.blocks[1] else {
+            panic!()
+        };
+        assert_eq!(super::table_cells(table).0[1][0], label.repeat(2));
+        assert_eq!(doc.blocks[2].plain_text(), broken);
+        assert_eq!(cfg.next_link.get(), 4);
+    }
+
+    #[test]
     fn application_chips_respect_inline_boundaries_and_the_protocol_filter() {
         use super::{Inline, LinkConfig, prepare_document};
 
         let cfg = LinkConfig {
+            next_link: Default::default(),
             continuous: true,
             chips_only: false,
             protocols: vec!["acme".into()],
@@ -3559,6 +4082,7 @@ mod tests {
     fn application_link_filter_also_covers_footnotes_and_read_only_text() {
         use super::{Inline, LinkConfig, prepare_document};
         let cfg = LinkConfig {
+            next_link: Default::default(),
             continuous: true,
             chips_only: false,
             protocols: vec!["acme".into()],

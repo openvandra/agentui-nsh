@@ -83,6 +83,8 @@ impl NumberInputMethods {
 /// Numeric input with agentui field styling, label association, and stepper controls.
 #[component(methods = NumberInputMethods)]
 pub fn NumberInput(props: NumberInputProps, cx: Scope<NumberInputEvent>) -> impl IntoElement {
+    let focused = signal(false);
+    crate::text_input::track_focus(move || focused.get());
     let inner = component_ref::<nsh_base::NumberInput>();
     cx.methods(NumberInputMethods { inner });
     let labelled = crate::label::control(
@@ -99,7 +101,7 @@ pub fn NumberInput(props: NumberInputProps, cx: Scope<NumberInputEvent>) -> impl
     let place = crate::places::take::<super::field::FieldPlaces>(None, || 0, false);
     let place_node = place.as_ref().map(|(p, _)| p.node());
     let step_btn_class: SharedString =
-        "flex-1 items-center justify-center px-1 rounded-(--radius-xs) hover:bg-muted active:bg-secondary disabled:opacity-50"
+        "cursor-pointer disabled:cursor-default flex-1 items-center justify-center px-1 rounded-(--radius-xs) hover:bg-muted active:bg-secondary disabled:opacity-50"
             .into();
     nsh_base::number_input()
         .component_ref(&inner)
@@ -136,8 +138,14 @@ pub fn NumberInput(props: NumberInputProps, cx: Scope<NumberInputEvent>) -> impl
         .decrement_button(icon().name(IconName::ArrowDown01).size(IconSize::Xs))
         .on_change(move |v: &Option<f64>| cx.emit(NumberInputEvent::Change(*v)))
         .on_submit(move |v: &Option<f64>| cx.emit(NumberInputEvent::Submit(*v)))
-        .on_focus(move || cx.emit(NumberInputEvent::Focus))
-        .on_blur(move || cx.emit(NumberInputEvent::Blur))
+        .on_focus(move || {
+            focused.set(true);
+            cx.emit(NumberInputEvent::Focus);
+        })
+        .on_blur(move || {
+            focused.set(false);
+            cx.emit(NumberInputEvent::Blur);
+        })
         .style_with(move |s| {
             let s = s
                 .flex_row()

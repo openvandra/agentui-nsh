@@ -787,7 +787,7 @@ pub fn SelectionAction(
     crate::ink::provide_fixed(crate::ui::icon::IconTone::Default);
     // agentui's `<Button variant="ghost" size="sm" />` on the toolbar's
     // button (its ref is the one Tab focuses).
-    nsh_base::button()
+    crate::press::button()
         .element_ref(&me)
         .focusable(move || {
             !props.disabled.get() && stop.is_none_or(|active| active.get() == Some(me))

@@ -338,30 +338,61 @@ fn composer_talk_overlay_renders_arc_targets_and_rolling_levels() {
 #[component]
 fn TakeoverDemo() -> impl IntoElement {
     let value = signal(vec![ComposerPart::text("Keep this draft")]);
-    let has_request = signal(false);
+    let request = signal(None::<&str>);
     let aside = signal(false);
     let stopped = signal(0u32);
     let revealed = signal(0u32);
+    for (key, id) in [
+        ("mod+shift+2", Some("first")),
+        ("mod+shift+3", Some("second")),
+        ("mod+shift+1", None),
+    ] {
+        on_key_with(
+            key,
+            KeyOptions {
+                when: nsh_core::keymap::When::Always,
+                over_focused: nsh_core::keymap::OverFocused::Always,
+                ..Default::default()
+            },
+            move |_| {
+                set_timeout(Duration::from_millis(10), move || request.set(id));
+            },
+        );
+    }
+    let card = serde_json::json!({"version":"1.0","createSurface":{
+        "surfaceId":"form", "dataModel":{"note":""},
+        "components":[{"id":"root","component":"TextField","value":{"@path":"/note"}}]
+    }});
     let req_node = agentui::node::shown(
-        move || has_request.get(),
+        move || request.get().is_some(),
         move || {
             nsh_base::button()
                 .test_id("allow")
-                .child("Allow once")
-                .on_press(move || has_request.set(false))
+                .child(text(move || {
+                    format!("Allow {}", request.get().unwrap_or_default())
+                }))
+                .on_press(move || request.set(None))
         },
     );
     view()
         .p_4()
         .gap_3()
+        .child(components::a2ui_surface().messages(card.to_string()))
         .child(
             nsh_base::button()
                 .test_id("ask")
                 .child("Ask")
-                .on_press(move || has_request.set(true)),
+                .on_press(move || request.set(Some("first"))),
+        )
+        .child(
+            components::model_picker()
+                .test_id(Some("picker".into()))
+                .custom_model(true)
+                .custom_input(true),
         )
         .child(
             components::composer_takeover()
+                .request_id(move || request.get().map(SharedString::from))
                 .slot_nodes(move || agentui::node::Nodes::of([("request", req_node.get())]))
                 .status(Some("Needs your approval".into()))
                 .stoppable(true)
@@ -388,6 +419,72 @@ fn TakeoverDemo() -> impl IntoElement {
         }))
         .child(text(move || format!("Stopped: {}", stopped.get())))
         .child(text(move || format!("Revealed: {}", revealed.get())))
+}
+
+#[test]
+fn composer_takeover_keeps_the_active_card_field_on_reveal_and_hide() {
+    let mut app = start::<TakeoverDemo>();
+    let field = "id:a2ui:form:root";
+    app.wait_for(field).unwrap();
+    app.type_text(field, "note").unwrap();
+    app.press_key("mod+shift+2").unwrap();
+    app.wait_for("id:allow").unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("a").unwrap();
+    assert_eq!(app.screen().input_text(field).unwrap(), Some("notea"));
+    app.press_key("mod+shift+1").unwrap();
+    app.wait_for_gone("id:allow", Duration::from_secs(1))
+        .unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("b").unwrap();
+    assert_eq!(app.screen().input_text(field).unwrap(), Some("noteab"));
+}
+
+#[test]
+fn composer_takeover_keeps_the_custom_model_field_across_requests() {
+    let mut app = start::<TakeoverDemo>();
+    let field = "label:Another model's id";
+    app.wait_for("id:picker").unwrap();
+    app.press("id:picker").unwrap();
+    app.wait_for(field).unwrap();
+    app.type_text(field, "model").unwrap();
+    for (key, request, letter, expected) in [
+        ("mod+shift+2", "Allow first", "a", "modela"),
+        ("mod+shift+3", "Allow second", "b", "modelab"),
+    ] {
+        app.press_key(key).unwrap();
+        app.wait_for(request).unwrap();
+        app.wait(Duration::from_millis(100)).unwrap();
+        app.press_key(letter).unwrap();
+        assert_eq!(app.screen().input_text(field).unwrap(), Some(expected));
+    }
+    app.press_key("mod+shift+1").unwrap();
+    app.wait_for_gone("id:allow", Duration::from_secs(1))
+        .unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("c").unwrap();
+    assert_eq!(app.screen().input_text(field).unwrap(), Some("modelabc"));
+    app.wait_for("Revealed: 0").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_gone(field, Duration::from_secs(1)).unwrap();
+    app.press_key("mod+shift+2").unwrap();
+    app.wait_for("Revealed: 1").unwrap();
+}
+
+#[test]
+fn composer_takeover_exchanges_focus_with_an_idle_editor() {
+    let mut app = start::<TakeoverDemo>();
+    app.wait_for("Draft: Keep this draft").unwrap();
+    app.type_text("id:composer:editor", "").unwrap();
+    app.press_key("mod+shift+2").unwrap();
+    app.wait_for("Revealed: 1").unwrap();
+    app.press_key("mod+shift+1").unwrap();
+    app.wait_for_gone("id:allow", Duration::from_secs(1))
+        .unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("mod+a").unwrap();
+    app.press_key("a").unwrap();
+    app.wait_for("Draft: a").unwrap();
 }
 
 #[test]

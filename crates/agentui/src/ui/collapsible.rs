@@ -62,6 +62,7 @@ pub struct CollapsibleTriggerProps {
 pub fn CollapsibleTrigger(props: CollapsibleTriggerProps) -> impl IntoElement {
     let state = use_context::<CollapsibleOpen>();
     nsh_base::button()
+        .when(state.is_some(), crate::press::control)
         .disabled(props.disabled)
         .expanded(move || state.map(|s| s.open.get()))
         .on_press(move || {

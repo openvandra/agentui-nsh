@@ -184,6 +184,8 @@ struct Q {
     stop: Signal<Option<u64>>,
     timer: Stored<Option<Spawned<()>>>,
     arrow: Stored<bool>,
+    /// Whether an enclosing or nested request card has folded this questionnaire.
+    suspended: Memo<bool>,
     owner: Owner,
     cx: Scope<QuestionnaireEvent>,
 }
@@ -350,10 +352,16 @@ impl Q {
     }
 
     /// The current question's first part takes the focus (its checked
-    /// radio, if it has one), once it shows.
-    fn focus_first(self) {
+    /// radio, if it has one), once it shows. When `preserve_editing` is set,
+    /// initial mount leaves an already-focused text input undisturbed.
+    fn focus_first(self, preserve_editing: bool) {
         self.owner.run(|| {
             set_timeout(Duration::ZERO, move || {
+                if self.suspended.get_untracked()
+                    || (preserve_editing && crate::text_input::any_focused())
+                {
+                    return;
+                }
                 let active = untracked(|| self.active());
                 let checked = active.iter().find(|(id, kind)| {
                     *kind == Kind::Radio
@@ -385,7 +393,7 @@ impl Q {
         self.cancel();
         self.index.set(at);
         self.error.set(None);
-        self.focus_first();
+        self.focus_first(false);
     }
 
     fn previous(self) {
@@ -575,6 +583,23 @@ fn error_for(item: &QuestionnaireItemDefinition) -> SharedString {
     })
 }
 
+/// Whether an enclosing or nested request card has folded this questionnaire
+/// away so keyboard shortcuts pause until the card opens again.
+#[derive(Clone, Copy)]
+struct QuestionnaireSuspended(Signal<bool>);
+
+/// Connects an enclosing [`Questionnaire`] to a card's folded or hidden state.
+pub(crate) fn bind_suspended(suspended: Memo<bool>) {
+    if let Some(target) = use_context::<QuestionnaireSuspended>() {
+        effect(move || {
+            target.0.set(suspended.get());
+        });
+        cleanup(move || {
+            let _ = target.0.try_set(false);
+        });
+    }
+}
+
 /// The props of [`Questionnaire`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct QuestionnaireProps {
@@ -611,6 +636,10 @@ pub enum QuestionnaireEvent {
 /// a press, the arrows or their keys, Enter going on.
 #[component]
 pub fn Questionnaire(props: QuestionnaireProps, cx: Scope<QuestionnaireEvent>) -> impl IntoElement {
+    let suspended = signal(false);
+    provide_context(QuestionnaireSuspended(suspended));
+    let is_suspended =
+        computed(move || suspended.get() || crate::components::agent_request::request_suspended());
     let q = Q {
         items: props.items,
         advance: props.advance,
@@ -626,17 +655,28 @@ pub fn Questionnaire(props: QuestionnaireProps, cx: Scope<QuestionnaireEvent>) -
         stop: signal(None),
         timer: stored(None),
         arrow: stored(false),
+        suspended: is_suspended,
         owner: Owner::current(),
         cx,
     };
     provide_context(q);
     cleanup(move || q.cancel());
-    q.focus_first();
+    let was_suspended = stored(untracked(|| is_suspended.get()));
+    effect(move || {
+        let now = is_suspended.get();
+        let prev = was_suspended.replace(now);
+        if now {
+            q.cancel();
+        } else if prev {
+            q.focus_first(false);
+        }
+    });
+    q.focus_first(true);
 
-    // The keys, while the focus is in it (agentui's root keydown).
+    // The keys, while the focus is in it and its card is open (agentui's root keydown).
     let within = signal(false);
     effect(move || {
-        if !within.get() {
+        if !within.get() || is_suspended.get() {
             return;
         }
         let focused = q.focused.get();
@@ -693,11 +733,13 @@ pub fn Questionnaire(props: QuestionnaireProps, cx: Scope<QuestionnaireEvent>) -
         .flex_col()
         .w_full()
         .min_w_0()
+        .min_h_0()
+        .flex_shrink(1.0)
         .gap_4()
         // Another key (Tab, Escape) keeps the question: the advance waits
         // for no more (agentui's keydown capture).
         .on_key_down(move |e: &KeyEvent| {
-            if e.key.chars().count() != 1 {
+            if !is_suspended.get_untracked() && e.key.chars().count() != 1 {
                 q.cancel();
             }
         })
@@ -1168,7 +1210,7 @@ pub fn QuestionnaireChoice(props: QuestionnaireChoiceProps) -> impl IntoElement 
 
     let row = if multiple {
         let change = change.clone();
-        nsh_base::checkbox()
+        crate::press::choice(nsh_base::checkbox())
             .indicator_class(Some(SharedString::from("hidden")))
             .checked(move || checked.get())
             .disabled(props.disabled)
@@ -1191,7 +1233,7 @@ pub fn QuestionnaireChoice(props: QuestionnaireChoiceProps) -> impl IntoElement 
     } else {
         let name = name.clone();
         let change = change.clone();
-        nsh_base::radio()
+        crate::press::choice(nsh_base::radio())
             .checked(move || checked.get())
             .disabled(props.disabled)
             .accessibility_label(move || Some(props.label.get()))
@@ -1341,6 +1383,8 @@ pub fn QuestionnaireInput(props: QuestionnaireInputProps) -> impl IntoElement {
             q.set(&name, values);
         }
     };
+    let field_focused = signal(false);
+    crate::text_input::track_focus(move || field_focused.get());
     let field = input()
         .element_ref(&el)
         .value(move || words.get().to_string())
@@ -1351,12 +1395,18 @@ pub fn QuestionnaireInput(props: QuestionnaireInputProps) -> impl IntoElement {
         .submit_behavior(SubmitBehavior::Submit)
         .on_submit(move |v: &str| {
             // agentui: Return on a field with words is Enter's way on.
-            if !v.trim().is_empty() {
+            if !q.suspended.get_untracked() && !v.trim().is_empty() {
                 q.go_on();
             }
         })
-        .on_focus(move || q.focus_changed(id, true))
-        .on_blur(move || q.focus_changed(id, false))
+        .on_focus(move || {
+            field_focused.set(true);
+            q.focus_changed(id, true);
+        })
+        .on_blur(move || {
+            field_focused.set(false);
+            q.focus_changed(id, false);
+        })
         .when_some(untracked(|| props.test_id.get()), |e, t| e.test_id(&t))
         .disabled_style(|s| s.opacity(0.5));
     let phone = matches!(idiom(), Idiom::Phone);
@@ -1482,6 +1532,7 @@ pub fn QuestionnaireActions(props: QuestionnaireActionsProps) -> impl IntoElemen
     view()
         .flex_row()
         .flex_wrap()
+        .flex_shrink_0()
         .w_full()
         .items_center()
         .justify_end()

@@ -632,6 +632,7 @@ fn skip_link(
                 .bg(crate::theme::color::background())
                 .shadow(crate::theme::shadow::FLOAT.layers())
                 .app_class(Some(SharedString::from("ring-3 ring-ring/50")))
+                .cursor_pointer()
                 .on_press(move || go())
                 .child(
                     text(move || label())
@@ -1217,7 +1218,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
     let root = element_ref();
     let surface = signal(None::<(f32, f32)>);
     let measure_surface = move || {
-        if !handset {
+        if !handset && os() != nsh_core::platform::Os::Android {
             return;
         }
         spawn(async move {
@@ -1251,7 +1252,8 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
             } else {
                 s
             };
-            if !handset {
+            // Android also draws edge to edge on tablets and unfolded phones.
+            if !handset && os() != nsh_core::platform::Os::Android {
                 return s;
             }
             let win_h = window().height.0;
@@ -1820,7 +1822,10 @@ pub fn AgentAppDock(props: AgentAppDockProps) -> impl IntoElement {
         .element_ref(&dock)
         .on_layout(move |_: &Bounds<Points>| measure())
         .relative()
-        .flex_shrink_0()
+        // Allow shrinking when taller than the main area so tall request cards
+        // stay within the viewport and scroll internally instead of clipping.
+        .flex_shrink(1.0)
+        .min_h_0()
         .style_with(move |s| {
             let s = if layout.shell_bar.get() {
                 s.pb(px(layout.shell_bottom.get()))
@@ -1864,6 +1869,8 @@ pub fn AgentAppDock(props: AgentAppDockProps) -> impl IntoElement {
                 .w_full()
                 .max_w(px(784.0))
                 .self_center()
+                .flex_shrink(1.0)
+                .min_h_0()
                 .style_with(move |s| {
                     let s = if phone { s.px_2() } else { s.px_4() };
                     if bottom_screen.get().is_some() {

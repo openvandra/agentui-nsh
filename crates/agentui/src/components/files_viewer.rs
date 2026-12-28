@@ -1169,7 +1169,8 @@ fn row_look(
         .pr_2()
         .outline_none()
         .map(|v| if tall { v.h_11() } else { v.h_8() })
-        .cursor(Cursor::Default)
+        .cursor_pointer()
+        .disabled_style(|s| s.cursor(Cursor::Default))
         .style_with(move |s| {
             let s = s
                 .text_size(px(number::text_2sm()))
@@ -2553,7 +2554,8 @@ fn tile_element(st: St, file: &ViewerFile, caption: bool, in_strip: bool) -> Vie
         .role(AccessibilityRole::Option)
         .label(file.name.clone())
         .outline_none()
-        .cursor(Cursor::Default)
+        .cursor_pointer()
+        .disabled_style(|s| s.cursor(Cursor::Default))
         .rounded(px(number::radius_lg()))
         .map(|v| {
             if in_strip {

@@ -156,12 +156,11 @@ pub fn pb_safe_or(points: f32) -> impl Fn() -> Length + Copy + 'static {
     }
 }
 
-/// What the system keeps at an iPhone's left and right, in points: its status
-/// and buttons in a column on a foldable, the camera and the round corners of
-/// one on its side. Nothing on any other device, or on an iPhone upright.
+/// Space at the sides occupied by system controls, cutouts or rounded corners.
 pub fn safe_sides() -> (f32, f32) {
-    if crate::platform::idiom() == nsh_core::element::Idiom::Phone
-        && os() == nsh_core::platform::Os::Ios
+    if os() == nsh_core::platform::Os::Android
+        || (crate::platform::idiom() == nsh_core::element::Idiom::Phone
+            && os() == nsh_core::platform::Os::Ios)
     {
         let safe = safe_area();
         (safe.left.0.round(), safe.right.0.round())

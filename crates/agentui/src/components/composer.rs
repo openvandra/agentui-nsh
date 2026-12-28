@@ -2960,6 +2960,7 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
     }
     .provide();
     if let Some(t) = cxv.takeover {
+        t.editor_focused.replace(Some(cxv.editor_focused));
         t.focus.replace(Some(Rc::new(move || {
             if !cxv.editor_focused.get_untracked() {
                 cxv.focus();
@@ -3179,7 +3180,7 @@ fn tools_sheet(
                icon: Option<IconName>,
                value: Option<SharedString>,
                value_icon: Option<IconName>| {
-        let r = nsh_base::button()
+        let r = crate::press::button()
             .flex_row()
             .h(px(52.0))
             .w_full()
@@ -4008,6 +4009,11 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
                 .content
                 .map(|c| c.replace("leading-6", "leading-7").into());
         }
+        if composer.disabled.get() {
+            classes.content = classes
+                .content
+                .map(|c| format!("{c} cursor-default").into());
+        }
         classes
     };
     let on_select = {
@@ -4037,6 +4043,10 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
             }
         })
         .test_id(&composer.id("editor"))
+        .style_when(
+            move || !composer.disabled.get(),
+            |s| s.cursor(nsh_core::Cursor::Text),
+        )
         // The live words of a take, or the preview, show in its place.
         .accessibility_elements_hidden(hidden)
         .style_when(hidden, |s| s.hidden())
@@ -4594,7 +4604,7 @@ impl SuggestList {
                             let Some(last) = self.path.with(|p| p.last().cloned()) else {
                                 return view().hidden().into_element();
                             };
-                            nsh_base::button()
+                            crate::press::button()
                                 .accessibility_label(format!("Back to {}", last.label))
                                 .min_h_8()
                                 .py_1()
@@ -4692,7 +4702,7 @@ impl SuggestList {
                                                 ),
                                         )
                                         .child(
-                                            nsh_base::button()
+                                            crate::press::button()
                                                 .role(AccessibilityRole::Option)
                                                 .accessibility_label(move || item().label)
                                                 .accessibility_description(move || {
@@ -5243,7 +5253,9 @@ pub fn ComposerSpacer(_props: ComposerSpacerProps) -> impl IntoElement {
             .self_stretch()
             .focusable(false)
             .pointer_events(move || {
-                if composer.line.get() {
+                // On Android only the caret has a hit box in an empty editor.
+                // Keep the gap tappable until focus expands the editor.
+                if composer.line.get() && os() != nsh_core::platform::Os::Android {
                     PointerEvents::None
                 } else {
                     PointerEvents::Auto

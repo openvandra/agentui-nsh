@@ -635,7 +635,7 @@ pub fn ViewerPath(props: ViewerPathProps, cx: Scope<ViewerPathEvent>) -> impl In
                                             },
                                         ))
                                         .trigger(
-                                            nsh_base::button()
+                                            crate::press::button()
                                                 .accessibility_label(move || {
                                                     Some(props.above_label.get())
                                                 })

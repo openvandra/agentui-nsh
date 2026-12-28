@@ -227,7 +227,7 @@ pub struct CarouselPreviousProps {
 pub fn CarouselPrevious(props: CarouselPreviousProps) -> impl IntoElement {
     control_ink(props.variant);
     let vertical = use_context::<CarouselAxis>().is_some_and(|a| a.0);
-    nsh_base::carousel_previous()
+    crate::press::control(nsh_base::carousel_previous())
         .accessibility_label(move || {
             Some(
                 props
@@ -271,7 +271,7 @@ pub struct CarouselNextProps {
 pub fn CarouselNext(props: CarouselNextProps) -> impl IntoElement {
     control_ink(props.variant);
     let vertical = use_context::<CarouselAxis>().is_some_and(|a| a.0);
-    nsh_base::carousel_next()
+    crate::press::control(nsh_base::carousel_next())
         .accessibility_label(move || {
             Some(
                 props

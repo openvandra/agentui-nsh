@@ -518,7 +518,7 @@ fn sent_chip_element(msg: MessageCx, part: ComposerPart) -> AnyElement {
 
     let tid = format!("sent-chip:{chip_id}");
     if untracked(|| msg.opens.get()) {
-        nsh_base::button()
+        crate::press::button()
             .test_id(&tid)
             .accessibility_label(Some(label))
             .on_press(move || {

@@ -57,7 +57,7 @@ const LIST_FILL: &str = "flex-1 min-h-0 py-1";
 /// Each row (agentui's CommandItem: 32 points, an 8-point radius, muted
 /// while highlighted), inset by its group's `p-1`. A column, so the row's
 /// drawing (one view) spans it.
-const ITEM: &str = "relative mx-1 min-h-8 flex-col justify-center rounded-(--radius-md) px-2 py-1 text-(length:--text-sm) leading-(--leading-sm) disabled:opacity-50 focus:bg-muted focus:text-foreground group";
+const ITEM: &str = "cursor-pointer disabled:cursor-default relative mx-1 min-h-8 flex-col justify-center rounded-(--radius-md) px-2 py-1 text-(length:--text-sm) leading-(--leading-sm) disabled:opacity-50 focus:bg-muted focus:text-foreground group";
 
 /// Each group's heading (agentui's `[cmdk-group-heading]` text), inset by
 /// its group's `p-1`; its `px-2 py-1` are the default drawing's, so an
@@ -300,6 +300,7 @@ pub fn Command(props: CommandProps, cx: Scope<CommandEvent>) -> impl IntoElement
     // and Down stop at the ends (nsh-base's go round). Bound over the
     // field while the command has the focus.
     let focused = signal(false);
+    crate::text_input::track_focus(move || focused.get() && props.searchable.get());
     let go = move |to: Go| {
         let query = untracked(|| {
             if props.searchable.get() && props.filterable.get() {

@@ -239,6 +239,10 @@ pub fn ViewerOverlay(props: ViewerOverlayProps, cx: Scope<ViewerOverlayEvent>) -
             .role(AccessibilityRole::Button)
             .element_ref(&tile_ref)
             .test_id("viewer-overlay-item")
+            .style_when(
+                move || !item.with(|i| i.loading.unwrap_or(false)),
+                |s| s.cursor_pointer(),
+            )
             .optional_label(move || Some(item.with(|i| i.label.clone())))
             .accessibility_state(move || AccessibilityState {
                 busy: item.with(|i| i.loading.unwrap_or(false)),

@@ -83,14 +83,14 @@ pub fn Slider(props: SliderProps, cx: Scope<SliderEvent>) -> impl IntoElement {
     let own = signal(untracked(|| props.default_value.get()));
     let vertical = untracked(|| props.orientation.get()) == SliderOrientation::Vertical;
     let labelled =
-        crate::label::control(move || props.id.get(), move || props.disabled.get(), || {});
+        crate::label::passive_control(move || props.id.get(), move || props.disabled.get());
     let to_list = |v: &nsh_base::SliderValue| match *v {
         nsh_base::SliderValue::Single(a) => vec![a],
         nsh_base::SliderValue::Range(a, b) => vec![a, b],
     };
     let place = crate::places::take::<super::field::FieldPlaces>(None, || 0, false);
     let place_node = place.as_ref().map(|(p, _)| p.node());
-    nsh_base::slider()
+    crate::press::control(nsh_base::slider())
         .value(move || {
             let v = props.value.get().unwrap_or_else(|| own.get());
             Some(match v.as_slice() {

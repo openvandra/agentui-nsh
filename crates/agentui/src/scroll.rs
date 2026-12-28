@@ -49,11 +49,13 @@ pub(crate) fn typing_field(focused: impl Fn() -> bool + 'static) {
         let on = focused();
         if now.replace(on) != on {
             fields.update(|f| f.0 = if on { f.0 + 1 } else { f.0.saturating_sub(1) });
+            crate::text_input::set_focused(on);
         }
     });
     cleanup(move || {
         if held.get() {
             fields.update(|f| f.0 = f.0.saturating_sub(1));
+            crate::text_input::set_focused(false);
         }
     });
 }

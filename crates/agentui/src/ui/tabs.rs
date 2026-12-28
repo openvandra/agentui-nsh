@@ -242,6 +242,7 @@ pub fn TabsTrigger(props: TabsTriggerProps) -> impl IntoElement {
     crate::ink::provide_fixed(IconTone::Default);
     crate::ink::provide_size(16.0);
     nsh_base::tab()
+        .when(group.is_some(), crate::press::control)
         .disabled(move || {
             props.disabled.get() || group.is_some_and(|g| g.disabled.is_some_and(|d| d.get()))
         })

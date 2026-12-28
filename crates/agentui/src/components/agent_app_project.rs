@@ -285,7 +285,7 @@ pub fn AgentAppPage(props: AgentAppPageProps, cx: Scope<AgentAppPageEvent>) -> i
                                         )
                                 })
                                 .otherwise(move || {
-                                    nsh_base::button()
+                                    crate::press::button()
                                         .test_id("agent-app-page-back")
                                         .accessibility_label(move || props.back.get().map(|b| b.label).unwrap_or_default())
                                         .on_press(move || cx.emit(AgentAppPageEvent::Back))

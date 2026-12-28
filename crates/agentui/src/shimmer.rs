@@ -29,7 +29,7 @@ use nsh_core::shader::Shader;
 /// darker than 0.3; in dark, `l + 0.3`, or `l - 0.45` for ink lighter than
 /// 0.8 (`round(up, ..)` of each formula), clamped, the hue and chroma kept.
 const SOURCE: &str = r#"
-struct Uniforms { on: f32, dark: f32, spread: f32 }
+struct Uniforms { on: f32, dark: f32, spread: f32, activity: f32 }
 
 fn to_linear(c: vec3f) -> vec3f {
   return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
@@ -85,7 +85,12 @@ fn shade(uv: vec2f) -> vec4f {
   let w = max(nsh.size.x, 1.0);
   let s = uniforms.spread;
   let center = -s + nsh.progress * (w + 2.0 * s);
-  let weight = max(0.0, 1.0 - abs(uv.x * w - center) / max(s, 1.0));
+  let distance = abs(uv.x * w - center) / max(s, 1.0);
+  if (uniforms.activity > 0.5) {
+    let peak = select(vec3f(0.0), vec3f(1.0), uniforms.dark > 0.5);
+    return vec4f(mix(ink.rgb, peak, 1.0 - smoothstep(0.16, 1.0, distance)), ink.a);
+  }
+  let weight = max(0.0, 1.0 - distance);
   return vec4f(mix(ink.rgb, highlight, weight), ink.a);
 }
 "#;
@@ -102,7 +107,7 @@ const REST_MS: f32 = 600.0;
 
 /// Follow message scrollers immediately. Periodically remeasure too, since
 /// ancestor reflow can change the page position without changing local layout.
-fn in_view(
+pub(crate) fn in_view(
     label: ElementRef,
     layout: Signal<u64>,
     enabled: impl Fn() -> bool + Copy + 'static,
@@ -171,27 +176,6 @@ pub fn shimmer(
     let layout = signal(0u64);
     let visible = in_view(label, layout, enabled);
     let active = move || enabled() && visible.get();
-    let elapsed = animated_value(0.0);
-    let phase = animated_value(0.0);
-    // Hold the bound slot constant during the rest. The graph still ticks,
-    // but nsh-engine only dirties a shader when the slot actually changes.
-    let progress = elapsed
-        .add(&phase)
-        .modulo(PERIOD_MS)
-        .interpolate(&[0.0, REST_MS, PERIOD_MS], &[0.0, 0.0, 1.0]);
-    effect(move || {
-        if active() {
-            phase.set((nsh_core::time::unix_ms() % f64::from(PERIOD_MS)) as f32);
-            let sweep =
-                Animation::timing(&elapsed, PERIOD_MS, Timing::new(PERIOD_MS, Easing::Linear))
-                    .looped(None);
-            drop(sweep.start());
-            cleanup(move || {
-                sweep.reset();
-                phase.set(0.0);
-            });
-        }
-    });
     // Workaround for nsh-core 0.8.1 Core::retag (src/core/mod.rs:4717-4727),
     // which omits `node.shader = fresh.shader` when retagging a component's
     // root element to ShaderEffect, silently dropping the shader and logging
@@ -206,17 +190,69 @@ pub fn shimmer(
         .element_ref(&label)
         .on_layout(move |_: &Bounds<Points>| layout.update(|n| *n += 1))
         .min_w_0()
-        .child(
-            shader_effect()
-                .min_w_0()
-                .source(program)
-                .uniform("on", move || if active() { 1.0f32 } else { 0.0 })
-                .uniform("dark", move || if dark() { 1.0f32 } else { 0.0 })
-                .uniform("spread", 3.0 * size * 0.5 + 40.0)
-                .animated_progress(&progress)
-                .paused(move || !active())
-                .child(content),
-        )
+        .child(sweep(
+            program,
+            active,
+            3.0 * size * 0.5 + 40.0,
+            false,
+            content,
+        ))
+        .into_element()
+}
+
+/// The divider has one visibility check for the clock, spinner and band.
+pub(crate) fn activity_band(
+    active: impl Fn() -> bool + Copy + 'static,
+    content: impl IntoElement,
+) -> AnyElement {
+    let Some(program) = PROGRAM.with(|p| p.clone()).filter(|_| shaders_available()) else {
+        return content.into_element();
+    };
+    sweep(program, active, 40.0, true, content)
+}
+
+fn sweep(
+    program: Shader,
+    active: impl Fn() -> bool + Copy + 'static,
+    spread: f32,
+    activity: bool,
+    content: impl IntoElement,
+) -> AnyElement {
+    let (period, rest) = if activity {
+        (1650.0, 100.0)
+    } else {
+        (PERIOD_MS, REST_MS)
+    };
+    let elapsed = animated_value(0.0);
+    let phase = animated_value(0.0);
+    // Hold the bound slot constant during the rest. The graph still ticks,
+    // but nsh-engine only dirties a shader when the slot actually changes.
+    let progress = elapsed
+        .add(&phase)
+        .modulo(period)
+        .interpolate(&[0.0, rest, period], &[0.0, 0.0, 1.0]);
+    effect(move || {
+        if active() {
+            phase.set((nsh_core::time::unix_ms() % f64::from(period)) as f32);
+            let sweep = Animation::timing(&elapsed, period, Timing::new(period, Easing::Linear))
+                .looped(None);
+            drop(sweep.start());
+            cleanup(move || {
+                sweep.reset();
+                phase.set(0.0);
+            });
+        }
+    });
+    shader_effect()
+        .min_w_0()
+        .source(program)
+        .uniform("on", move || if active() { 1.0f32 } else { 0.0 })
+        .uniform("dark", move || if dark() { 1.0f32 } else { 0.0 })
+        .uniform("spread", spread)
+        .uniform("activity", if activity { 1.0f32 } else { 0.0 })
+        .animated_progress(&progress)
+        .paused(move || !active())
+        .child(content)
         .into_element()
 }
 

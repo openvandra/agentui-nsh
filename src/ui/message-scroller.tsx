@@ -1,10 +1,13 @@
 import { type ListProps, type ViewRef, type JSX } from "nsh";
 
-export type MessageScrollerPosition = { id: string; offset: number };
+export type MessageScrollerPosition = { id: string; offset: number; intent?: number };
 
 export type MessageScrollerState = {
+  intent?: number;
   position: MessageScrollerPosition | null;
+  item?: MessageScrollerPosition | null;
   atEnd: boolean;
+  following?: boolean;
   atStart: boolean;
   distance: number;
   scrollOffset: number;

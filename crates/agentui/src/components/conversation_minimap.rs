@@ -493,7 +493,7 @@ pub fn ConversationMinimap(
                     .on_mouse_enter(move |_: &MouseEvent| hover.set(Some(i.get_untracked())))
                     .on_mouse_leave(move |_: &MouseEvent| hover.set(None))
                     .child(
-                        nsh_base::button()
+                        crate::press::button()
                             .element_ref(&r)
                             .accessibility_label(move || Some(name()))
                             .selected(current)

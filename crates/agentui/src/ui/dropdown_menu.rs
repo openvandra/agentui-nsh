@@ -274,7 +274,7 @@ pub fn DropdownMenuItem(
     let described = move || props.description.get().is_some() && props.description.get().is_some();
     let in_agent_turn_footer_menu = crate::slot::inside("agent-turn-footer-menu");
     let lead_icon = signal(false);
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .disabled(props.disabled)
         .on_select(move || cx.emit(DropdownMenuItemEvent::Press))
         .accessibility_label(props.accessibility_label)
@@ -446,7 +446,7 @@ pub fn DropdownMenuSubTrigger(props: DropdownMenuSubTriggerProps) -> impl IntoEl
         crate::popup::Popup::current(),
         props.disabled,
         move |anchor, submenu| {
-            nsh_base::menu_item()
+            crate::press::menu_item()
                 .close_on_select(false)
                 .disabled(props.disabled)
                 .flex_row()
@@ -595,7 +595,7 @@ pub fn DropdownMenuCheckboxItem(
 ) -> impl IntoElement {
     let checked_own = signal(untracked(|| props.default_checked.get()));
     crate::ink::provide_size(16.0);
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .indicator_class(crate::popup::indicator_class(
             "absolute right-2 flex items-center justify-center",
         ))
@@ -751,7 +751,7 @@ pub fn DropdownMenuRadioItem(props: DropdownMenuRadioItemProps) -> impl IntoElem
         props.disabled.get() || group.is_some_and(|g| g.disabled.is_some_and(|d| d.get()))
     });
     crate::ink::provide_size(16.0);
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .role(Some(AccessibilityRole::MenuItemRadio))
         .indicator_class(crate::popup::indicator_class(
             "absolute right-2 flex items-center justify-center",

@@ -448,7 +448,7 @@ pub fn CodeBlock(props: CodeBlockProps, cx: Scope<CodeBlockEvent>) -> impl IntoE
                     let n = if n > 0 { n } else { rows.get() };
                     (props.labels.get().lines)(n as f64)
                 };
-                nsh_base::button()
+                crate::press::button()
                     .expanded(move || Some(open.get()))
                     .accessibility_label(move || {
                         let l = props.labels.get();
@@ -465,7 +465,6 @@ pub fn CodeBlock(props: CodeBlockProps, cx: Scope<CodeBlockEvent>) -> impl IntoE
                     .flex_row()
                     .w_full()
                     .flex_shrink_0()
-                    .cursor_pointer()
                     .items_center()
                     .gap_1()
                     .border_t(px(1.0))

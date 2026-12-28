@@ -24,16 +24,16 @@ const COMBOBOX_INPUT_CLASS_PHONE: &str = "h-8 min-w-0 border-field px-3 py-1 tex
 const COMBOBOX_CHIPS_INPUT_CLASS: &str = "text-(length:--text-sm) leading-(--leading-sm) placeholder:text-muted-foreground min-w-16 flex-1";
 
 /// The chevron's button (agentui's ComboboxTrigger in an InputGroupButton).
-const COMBOBOX_TRIGGER_CLASS: &str = "shrink-0 justify-center border border-transparent font-medium disabled:pointer-events-none disabled:opacity-50 hover:bg-muted hover:text-foreground dark:hover:bg-muted/50 items-center gap-2 text-(length:--text-sm) leading-(--leading-sm) shadow-none size-6 rounded-[7px] p-0 active:bg-transparent";
+const COMBOBOX_TRIGGER_CLASS: &str = "cursor-pointer disabled:cursor-default shrink-0 justify-center border border-transparent font-medium disabled:pointer-events-none disabled:opacity-50 hover:bg-muted hover:text-foreground dark:hover:bg-muted/50 items-center gap-2 text-(length:--text-sm) leading-(--leading-sm) shadow-none size-6 rounded-[7px] p-0 active:bg-transparent";
 
 /// The clear button (agentui's ComboboxClear, an InputGroupButton).
-const COMBOBOX_CLEAR_CLASS: &str = "shrink-0 justify-center border border-transparent font-medium disabled:pointer-events-none disabled:opacity-50 hover:bg-muted hover:text-foreground dark:hover:bg-muted/50 items-center gap-2 text-(length:--text-sm) leading-(--leading-sm) shadow-none size-6 rounded-[7px] p-0";
+const COMBOBOX_CLEAR_CLASS: &str = "cursor-pointer disabled:cursor-default shrink-0 justify-center border border-transparent font-medium disabled:pointer-events-none disabled:opacity-50 hover:bg-muted hover:text-foreground dark:hover:bg-muted/50 items-center gap-2 text-(length:--text-sm) leading-(--leading-sm) shadow-none size-6 rounded-[7px] p-0";
 
 /// Each row's classes (agentui's ComboboxItem's).
-const COMBOBOX_ITEM_CLASS: &str = "items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 group";
+const COMBOBOX_ITEM_CLASS: &str = "cursor-pointer disabled:cursor-default items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 group";
 
 /// Each row's classes with a checkbox before it.
-const COMBOBOX_ITEM_CLASS_CHECKBOX: &str = "items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 pr-2 group";
+const COMBOBOX_ITEM_CLASS_CHECKBOX: &str = "cursor-pointer disabled:cursor-default items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 pr-2 group";
 
 /// The popup's classes (agentui's ComboboxContent's).
 const COMBOBOX_POPUP_CLASS: &str =
@@ -129,10 +129,11 @@ pub fn Combobox(props: ComboboxProps, cx: Scope<ComboboxEvent>) -> impl IntoElem
         move || row.focus_past(prefix, true),
     );
     let typed = signal(SharedString::default());
+    let within = signal(false);
+    row.on_focus_in(move || within.set(true));
+    row.on_focus_out(move || within.set(false));
+    crate::text_input::track_focus(move || within.get());
     if untracked(|| props.multiple.get()) {
-        let within = signal(false);
-        row.on_focus_in(move || within.set(true));
-        row.on_focus_out(move || within.set(false));
         effect(move || {
             let q = props.query.get().unwrap_or_else(|| typed.get());
             if !within.get() || !q.is_empty() || props.disabled.get() || value.with(Vec::is_empty) {

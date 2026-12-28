@@ -105,7 +105,7 @@ pub fn MessageDividerAction(
     cx: Scope<MessageDividerActionEvent>,
 ) -> impl IntoElement {
     crate::ink::provide_fixed(IconTone::Muted);
-    nsh_base::button()
+    crate::press::button()
         .disabled(props.disabled)
         .on_press(move || cx.emit(MessageDividerActionEvent::Press))
         .accessibility_label(props.accessibility_label)
@@ -115,7 +115,6 @@ pub fn MessageDividerAction(
             0.0
         })))
         .relative()
-        .cursor_pointer()
         .font_weight(FontWeight::MEDIUM)
         .outline_none()
         .style_with(move |s| {

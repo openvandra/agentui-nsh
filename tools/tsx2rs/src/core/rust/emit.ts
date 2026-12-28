@@ -5377,8 +5377,12 @@ class ComponentEmitter {
       `let labelled = crate::label::control(move || props.${id.field}.get(), move || props.${disabled.field}.get(), move || row.focus_past(prefix, true));`,
       // What is typed: the app's query, else the widget's (reported), empty again as it opens or closes.
       "let typed = signal(SharedString::default());",
+      "let within = signal(false);",
+      "row.on_focus_in(move || within.set(true));",
+      "row.on_focus_out(move || within.set(false));",
+      "crate::text_input::track_focus(move || within.get());",
       // With `multiple`, Backspace in an empty query removes the last chosen value (base-ui's chips).
-      `if untracked(|| props.${multiple.field}.get()) { let within = signal(false); row.on_focus_in(move || within.set(true)); row.on_focus_out(move || within.set(false)); effect(move || { let q = props.${query.field}.get().unwrap_or_else(|| typed.get()); if !within.get() || !q.is_empty() || props.${disabled.field}.get() || value.with(Vec::is_empty) { return; } on_key_with("backspace", KeyOptions { when: When::Always, repeat: false, ..Default::default() }, move |_| { let mut next = value.get_untracked(); next.pop(); set_value(next); }); }); }`,
+      `if untracked(|| props.${multiple.field}.get()) { effect(move || { let q = props.${query.field}.get().unwrap_or_else(|| typed.get()); if !within.get() || !q.is_empty() || props.${disabled.field}.get() || value.with(Vec::is_empty) { return; } on_key_with("backspace", KeyOptions { when: When::Always, repeat: false, ..Default::default() }, move |_| { let mut next = value.get_untracked(); next.pop(); set_value(next); }); }); }`,
     );
     return [
       "nsh_base::combobox()",
@@ -6448,9 +6452,11 @@ class ComponentEmitter {
       const [cell, gap] = [cellStep * 4, sepStep * 4];
       seps = `.child(dynamic(move || { let len = props.${len.field}.get() as usize; let per = len.div_ceil((props.${groups.field}.get() as usize).clamp(1, len.max(1))).max(1); (1..len.div_ceil(per)).map(|g| view().absolute().top_0().bottom_0().w(px(${gap.toFixed(1)})).items_center().justify_center().left(px((g * per) as f32 * ${cell.toFixed(1)} + (g - 1) as f32 * ${gap.toFixed(1)})).child(${img}.size(px(${gap.toFixed(1)})).accessible(false))).collect::<Vec<_>>() }))`;
     }
+    this.prelude.push("let focused = signal(false);", "crate::text_input::track_focus(move || focused.get());");
     this.prelude.push(`let labelled = crate::label::control(move || props.${id.field}.get(), move || props.${dis.field}.get(), || {});`);
     return [
       seps ? `view().relative()${styleChain(outer, [], this.writer)}.child(nsh_base::otp_input()` : "nsh_base::otp_input()",
+      ".on_focus(move || focused.set(true)).on_blur(move || focused.set(false))",
       `.length(props.${len.field}).groups(props.${groups.field}).value(props.${value.field}).default_value(props.${dflt.field}).disabled(props.${dis.field}).masked(props.${masked.field})`,
       `.accessibility_label(move || props.${label.field}.get().or_else(|| labelled.get()))`,
       `.cell_class(move || Some(SharedString::from(if props.${invalid.field}.get() { ${cellBad} } else { ${cellOk} })))`,

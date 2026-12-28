@@ -211,7 +211,7 @@ pub fn ContextMenuItem(
     cx: Scope<ContextMenuItemEvent>,
 ) -> impl IntoElement {
     crate::ink::provide_size(16.0);
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .disabled(props.disabled)
         .on_select(move || cx.emit(ContextMenuItemEvent::Press))
         .accessibility_label(props.accessibility_label)
@@ -330,7 +330,7 @@ pub fn ContextMenuSubTrigger(props: ContextMenuSubTriggerProps) -> impl IntoElem
         crate::popup::Popup::current(),
         props.disabled,
         move |anchor, submenu| {
-            nsh_base::menu_item()
+            crate::press::menu_item()
                 .close_on_select(false)
                 .disabled(props.disabled)
                 .flex_row()
@@ -480,7 +480,7 @@ pub fn ContextMenuCheckboxItem(
 ) -> impl IntoElement {
     let checked_own = signal(untracked(|| props.default_checked.get()));
     crate::ink::provide_size(16.0);
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .indicator_class(crate::popup::indicator_class("absolute right-2"))
         .indicator(glyph_stroked(move || IconName::Tick02, None, "2").size(px(16.0)))
         .checked(move || Some(props.checked.get().unwrap_or_else(|| checked_own.get())))
@@ -630,7 +630,7 @@ pub fn ContextMenuRadioItem(props: ContextMenuRadioItemProps) -> impl IntoElemen
         props.disabled.get() || group.is_some_and(|g| g.disabled.is_some_and(|d| d.get()))
     });
     crate::ink::provide_size(16.0);
-    nsh_base::menu_item()
+    crate::press::menu_item()
         .role(Some(AccessibilityRole::MenuItemRadio))
         .indicator_class(crate::popup::indicator_class("absolute right-2"))
         .indicator(glyph_stroked(move || IconName::Tick02, None, "2").size(px(16.0)))

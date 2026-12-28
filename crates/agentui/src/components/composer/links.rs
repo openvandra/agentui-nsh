@@ -329,7 +329,7 @@ pub(super) fn bar(composer: ComposerCx, anchor: ElementRef) -> impl IntoElement 
                     }
                 };
                 // agentui's `aria-pressed`: a toggle, its state pressed (crate::press).
-                nsh_base::toggle()
+                crate::press::control(nsh_base::toggle())
                     .accessibility_label(move || Some(label()))
                     .pressed(move || mode() == Some(m))
                     .relative()

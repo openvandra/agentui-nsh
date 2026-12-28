@@ -816,7 +816,7 @@ pub enum UsageMeterBreakdownEvent {
 }
 
 /// agentui's `actionRow` classes: a row to act on, as tall as a menu's.
-const ACTION_ROW: &str = "flex min-h-8 w-full flex-row cursor-default items-center gap-2 rounded-md px-2 py-1 text-start text-(length:--text-2sm) leading-(--leading-2sm) outline-none select-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
+const ACTION_ROW: &str = "flex min-h-8 w-full flex-row items-center gap-2 rounded-md px-2 py-1 text-start text-(length:--text-2sm) leading-(--leading-2sm) outline-none select-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
 
 /// agentui's `UsageMeterBreakdown`: a meter that opens its breakdown, a
 /// button with the ring or bar (and the app's words after it), and a
@@ -1344,7 +1344,7 @@ fn action_row(
     when(
         move || action.with(|a| a.1.checked.is_some()),
         move || {
-            nsh_base::switch()
+            crate::press::choice(nsh_base::switch())
                 .checked(move || action.with(|a| a.1.checked.unwrap_or(false)))
                 .disabled(disabled)
                 .on_change(move |v: &bool| cx.emit(UsageMeterBreakdownEvent::ActionCheckedChange(index(), *v)))
@@ -1359,7 +1359,7 @@ fn action_row(
         },
     )
     .otherwise(move || {
-        nsh_base::button()
+        crate::press::button()
             .disabled(disabled)
             .accessibility_label(move || {
                 Some(match shortcut() {

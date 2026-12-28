@@ -875,7 +875,7 @@ pub fn PictureInPicture(
                             let at3 = at.clone();
                             let current = move || shown_at.get() == Some(at3());
                             let current2 = current.clone();
-                            nsh_base::button()
+                            crate::press::button()
                                 .test_id("picture-in-picture-dot")
                                 .accessibility_label(move || {
                                     let at = at();
@@ -935,7 +935,7 @@ pub fn PictureInPicture(
 
     let follow = move || {
         when(away, move || {
-            nsh_base::button()
+            crate::press::button()
                 .test_id("picture-in-picture-follow")
                 .accessibility_label(move || Some(labels().follow))
                 .on_press(move || set_following(true))
@@ -1218,7 +1218,7 @@ pub fn PictureInPicture(
                 }
             }))
             .child(
-                nsh_base::button()
+                crate::press::button()
                     .test_id("picture-in-picture-line")
                     .accessibility_label(move || {
                         let s = shown.get()?;
@@ -1330,7 +1330,7 @@ pub fn PictureInPicture(
     let tab = move || {
         when(tucked, move || {
             let start = move || corner().start();
-            nsh_base::button()
+            crate::press::button()
                 .test_id("picture-in-picture-tab")
                 .accessibility_label(move || {
                     Some(format!("{}: {}", labels().untuck, title()).into())

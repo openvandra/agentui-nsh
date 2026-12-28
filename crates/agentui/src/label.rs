@@ -30,8 +30,8 @@ use nsh_core::{element::ElementTarget, prelude::*};
 struct Entry {
     /// The text of the Label naming it.
     text: Signal<Option<SharedString>>,
-    /// Whether the control with the id is disabled.
-    disabled: Signal<bool>,
+    /// None for a missing or passive control, otherwise its disabled state.
+    disabled: Signal<Option<bool>>,
 }
 
 type Activation = (u64, Rc<dyn Fn()>);
@@ -78,7 +78,7 @@ fn hold(id: SharedString, part: Part, set: impl FnOnce(Entry)) -> impl FnOnce() 
                 r.owners.borrow_mut().remove(&(id.clone(), part));
                 match part {
                     Part::Text => e.text.set(None),
-                    Part::Disabled => e.disabled.set(false),
+                    Part::Disabled => e.disabled.set(None),
                 }
                 release_if_idle(&id);
             })
@@ -100,7 +100,7 @@ fn entry(id: &SharedString) -> Entry {
     let (owner, e) = Owner::detached().run(|| {
         nsh_core::element::create_root(|| Entry {
             text: signal(None),
-            disabled: signal(false),
+            disabled: signal(None),
         })
     });
     r.entries.borrow_mut().insert(id.clone(), (e, owner));
@@ -145,7 +145,7 @@ struct Around(SharedString);
 #[derive(Clone, Copy)]
 struct Direct {
     text: Signal<Option<SharedString>>,
-    disabled: Signal<bool>,
+    disabled: Signal<Option<bool>>,
     activate: Stored<Option<Rc<dyn Fn()>>>,
     /// The FieldDescription's element.
     description: Signal<Option<ElementRef>>,
@@ -157,7 +157,7 @@ struct Direct {
 pub fn direct() {
     provide_context(Direct {
         text: signal(None),
-        disabled: signal(false),
+        disabled: signal(None),
         activate: stored(None),
         description: signal(None),
         error: signal(None),
@@ -238,7 +238,7 @@ impl LabelFor {
     /// Activates the control it names (a press on the label).
     pub fn activate(&self) {
         if let Some(d) = self.direct {
-            if d.disabled.get_untracked() {
+            if d.disabled.get_untracked() != Some(false) {
                 return;
             }
             if let Some(a) = d.activate.with(|a| a.clone()) {
@@ -247,7 +247,7 @@ impl LabelFor {
             return;
         }
         let id = self.id.get_untracked();
-        if entry(&id).disabled.get_untracked() {
+        if entry(&id).disabled.get_untracked() != Some(false) {
             return;
         }
         let action = registry().actions.borrow().get(&id).map(|(_, a)| a.clone());
@@ -256,8 +256,18 @@ impl LabelFor {
         }
     }
 
+    /// A standalone label has no activation target. The optional state
+    /// follows the same registration lifetime as the control it describes.
+    pub fn actionable(&self) -> bool {
+        self.control_disabled() == Some(false)
+    }
+
     /// Whether the control it names is disabled.
     pub fn disabled(&self) -> bool {
+        self.control_disabled().unwrap_or(false)
+    }
+
+    fn control_disabled(&self) -> Option<bool> {
         match self.direct {
             Some(d) => d.disabled.get(),
             None => entry(&self.id.get()).disabled.get(),
@@ -301,12 +311,31 @@ pub fn control(
     disabled: impl Fn() -> bool + 'static,
     activate: impl Fn() + 'static,
 ) -> Memo<Option<SharedString>> {
+    register_control(id, move || Some(disabled()), activate)
+}
+
+/// The label supplies a name but cannot focus or change this control.
+pub fn passive_control(
+    id: impl Fn() -> Option<SharedString> + 'static,
+    disabled: impl Fn() -> bool + 'static,
+) -> Memo<Option<SharedString>> {
+    register_control(id, move || disabled().then_some(true), || {})
+}
+
+fn register_control(
+    id: impl Fn() -> Option<SharedString> + 'static,
+    disabled: impl Fn() -> Option<bool> + 'static,
+    activate: impl Fn() + 'static,
+) -> Memo<Option<SharedString>> {
     let around = use_context::<Around>().map(|a| a.0);
     // In a field that names its control directly, without an id or a Label around it: no registry.
     if let Some(d) =
         use_context::<Direct>().filter(|_| around.is_none() && untracked(&id).is_none())
     {
         d.activate.replace(Some(Rc::new(activate)));
+        cleanup(move || {
+            d.disabled.try_set(None);
+        });
         effect(move || {
             let v = disabled();
             untracked(|| d.disabled.set(v));

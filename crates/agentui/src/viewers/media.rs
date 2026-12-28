@@ -1153,6 +1153,7 @@ pub fn video_fullscreen_modal(
                                 media.player.seek(at);
                             }
                         })
+                        .cursor_pointer()
                         .on_press(move || media.toggle())
                         .child(
                             media
@@ -1546,6 +1547,7 @@ pub fn audio_body(
                                 .focus_visible(crate::style::focus_ring_only)
                                 .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                                 .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                                .cursor_pointer()
                                 .on_press(move || media.seek(start, length()))
                                 .style_with(move |s| {
                                     let lit = current() || hovered.get();

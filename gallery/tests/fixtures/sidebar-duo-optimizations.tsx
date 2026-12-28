@@ -44,22 +44,19 @@ const projects: AppSidebarProject[] = [
           },
           {
             id: "child-unread",
-            title: "Completed but unread",
+            title: "Unread response",
             icon: "Robot01",
             status: "unread",
-            completed: true,
           },
           {
             id: "child-done-1",
-            title: "Completed subtask alpha",
+            title: "Research task alpha",
             icon: "Robot01",
-            completed: true,
           },
           {
             id: "child-done-2",
-            title: "Completed subtask beta",
+            title: "Research task beta",
             icon: "Robot01",
-            completed: true,
           },
         ],
       },
@@ -69,9 +66,9 @@ const projects: AppSidebarProject[] = [
 
 mount(() => {
   const savedFolds = signal("{}");
-  const lastAction = signal("");
+  const lastAction = signal("no-action");
   let siblingIconRenders = 0;
-  const siblingRendersText = signal("Sibling renders: 0");
+  const siblingRendersText = signal("0");
   return (
     <FoldProvider
       onValueChange={({ value }) => {
@@ -88,8 +85,9 @@ mount(() => {
             layout="tree"
             defaultProjectsOpen
             shown={Number.POSITIVE_INFINITY}
-            collapseCompletedChildren
-            labels={{ completedChildren: "已完成 {n} 个" }}
+            compactChildren
+            labels={{ moreConversations: "{n} more conversations" }}
+            onSelect={({ target }) => lastAction.set(target.conversation ?? "")}
             searchable
             addable
             newConversations
@@ -97,7 +95,7 @@ mount(() => {
             renderIcon={({ id }) => {
               if (id === "long-zh") {
                 siblingIconRenders++;
-                siblingRendersText.set(`Sibling renders: ${siblingIconRenders}`);
+                siblingRendersText.set(String(siblingIconRenders));
               }
               return <View testID={`opt-icon:${id}`} class="size-4" />;
             }}
@@ -123,7 +121,7 @@ mount(() => {
         <View class="flex-1 bg-background p-4 gap-2">
           <Text testID="saved-folds">{savedFolds()}</Text>
           <Text testID="last-action">{lastAction()}</Text>
-          <Text testID="sibling-renders">{siblingRendersText()}</Text>
+          <Text testID="sibling-renders">{`renders:${siblingRendersText()}`}</Text>
         </View>
       </AgentApp>
     </FoldProvider>

@@ -305,7 +305,7 @@ macro_rules! ghost_look {
 }
 
 fn ghost_button(small: bool) -> nsh_base::ButtonElement {
-    ghost_look!(nsh_base::button(), small)
+    ghost_look!(crate::press::button(), small)
 }
 
 /// ui::button's `Ghost` under the pointer.
@@ -358,7 +358,7 @@ macro_rules! quiet_look {
 }
 
 fn quiet_pill(destructive: impl Fn() -> bool + Copy + 'static) -> nsh_base::ButtonElement {
-    quiet_look!(nsh_base::button(), destructive)
+    quiet_look!(crate::press::button(), destructive)
 }
 
 /// agentui's `fieldTrigger`: a `Select`'s trigger's look, the choice cut
@@ -1093,6 +1093,7 @@ pub fn ComposerSelectList(
         .child(when(
             move || searching.get(),
             move || {
+                crate::text_input::track_focus(move || field_focused.get());
                 // Kept at the top as the items scroll under it.
                 view().flex_shrink_0().p_1().pb_0().child(
                     view()
@@ -1209,7 +1210,8 @@ pub struct ComposerSelectItemProps {
 /// agentui's `composerSelectRow`: a row's look in a composer's pickers, 32
 /// points tall, an icon first in grey, a detail at the end.
 pub(crate) fn composer_select_row<E: Styled + Interactive>(e: E) -> E {
-    e.relative()
+    e.cursor_pointer()
+        .relative()
         .flex_row()
         .min_h_8()
         .w_full()
@@ -1365,7 +1367,10 @@ pub fn ComposerSelectItem(props: ComposerSelectItemProps) -> impl IntoElement {
             ..AccessibilityState::default()
         })
         .style_when(move || hidden.get(), |s| s.hidden())
-        .style_when(move || props.disabled.get(), |s| s.opacity(0.5))
+        .style_when(
+            move || props.disabled.get(),
+            |s| s.cursor(nsh_core::Cursor::Default).opacity(0.5),
+        )
         .style_when(has_description, |s| s.items_start())
         .on_press(move || {
             if !props.disabled.get_untracked() {

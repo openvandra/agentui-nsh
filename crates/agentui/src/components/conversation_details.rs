@@ -134,7 +134,7 @@ pub fn ConversationDetails(
     }
     let available = signal(320.0f32);
     // agentui's ghost icon-sm Button, its name in a tooltip.
-    let trigger = nsh_base::button()
+    let trigger = crate::press::button()
         .element_ref(&popup.anchor)
         .expanded(move || Some(open.get()))
         .has_popup(move || !pinned.get())
@@ -477,7 +477,7 @@ pub fn ConversationDetailsRow(
                 },
             )
             .otherwise(move || {
-                nsh_base::button()
+                crate::press::button()
                     .part_test_id(props.test_id)
                     .disabled(props.disabled)
                     .on_press(move || cx.emit(ConversationDetailsRowEvent::Press))

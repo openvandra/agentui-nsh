@@ -1665,7 +1665,9 @@ export function MessageScroller<T>(props: TsxMessageScrollerProps<T>) {
       footer={props.footer !== undefined ? slotOf(props.footer) : undefined}
       empty={props.empty !== undefined ? slotOf(props.empty) : undefined}
       onLoadMoreAtStart={() => props.onLoadMoreAtStart?.()}
-      onPositionChange={(e) => props.onPositionChange?.({ ...e.state, position: e.state.position ?? null })}
+      onPositionChange={(e) =>
+        props.onPositionChange?.({ ...e.state, position: e.state.position ?? null, item: e.state.item ?? null })
+      }
       onMeasured={(e) => pending.shift()?.(e.position ?? null)}
       class={`flex-1 min-h-0 ${props.class ?? ""}`}
       testID={props.testID}
@@ -1695,7 +1697,10 @@ export function MessageScrollerButton(props: Parameters<typeof TsxMessageScrolle
         props.state
           ? {
               ...props.state,
+              intent: props.state.intent ?? 0,
+              following: props.state.following ?? props.state.atEnd,
               position: props.state.position ?? undefined,
+              item: props.state.item ?? undefined,
             }
           : undefined
       }

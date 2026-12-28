@@ -2260,7 +2260,7 @@ fn agent_app_sidebar_tree_folds_projects_and_their_conversations() {
     assert!(screen.shows("Second opinion"));
     assert!(screen.shows("No conversations yet"));
     assert_eq!(screen.count("role:image[Needs you]").unwrap(), 1);
-    // The parent folds its own: "+2" after its title, its mark the most pressing of them.
+    // The parent folds its own: "+2" after its title, keeping its own status over children's.
     app.press("role:button[Hide 2 conversations under Review the parser]")
         .unwrap();
     app.wait_for_gone("Second opinion", std::time::Duration::from_secs(5))
@@ -2268,7 +2268,7 @@ fn agent_app_sidebar_tree_folds_projects_and_their_conversations() {
     assert!(app.screen().shows("+2"));
     assert_eq!(
         app.screen()
-            .count("role:button[Review the parser, 2 conversations Needs you]")
+            .count("role:button[Review the parser, 2 conversations Running]")
             .unwrap(),
         1
     );
@@ -5430,5 +5430,85 @@ fn sidebar_tree_lines_paint_once_and_join_across_rows() {
                 "{tag}: {no_stem_id} must not draw a downward stem, found {stems:?}"
             );
         }
+    }
+}
+
+#[component]
+fn MovingSidebar() -> impl IntoElement {
+    let done = signal(false);
+    ui::sidebar_provider().child(
+        components::agent_app_sidebar()
+            .layout(AgentAppSidebarLayout::Tree)
+            .compact_children(true)
+            .collapsible(SidebarCollapsible::None)
+            .shown(50.0)
+            .projects(move || {
+                let mut rows = vec![
+                    conversation("a", "Guide", None),
+                    conversation("b", "Map", Some(ConversationStatus::Running)),
+                ];
+                if done.get() {
+                    rows.swap(0, 1);
+                    rows[0].status = None;
+                    rows[1].status = Some(ConversationStatus::Waiting);
+                }
+                rows.extend((0..40).map(|i| conversation(&format!("c{i}"), "Trip", None)));
+                Some(vec![sidebar_project("area", rows)].into())
+            })
+            .on_select(move |_: &AppTarget| {
+                set_timeout(std::time::Duration::from_millis(140), move || {
+                    done.set(true)
+                });
+            }),
+    )
+}
+
+#[test]
+fn sidebar_defers_moves_through_press_touch_cancel_and_scroll() {
+    use nsh_testing::{TouchAction, TouchPointer};
+    use std::time::Duration;
+    for gesture in ["press", "touch", "scroll"] {
+        let root =
+            nsh_testing::windowed_root::<MovingSidebar>().tokens(agentui::theme::snapshot_tokens());
+        let mut config = EngineConfig::new(root);
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        config.environment.idiom = nsh_core::platform::Idiom::Phone;
+        config.environment.os = nsh_core::platform::Os::Ios;
+        config.viewport = Size::new(px(390.0), px(844.0));
+        let mut app = Headless::start(config).unwrap();
+        let a = "id:sidebar-title:a";
+        let b = "id:sidebar-title:b";
+        app.wait_for(a).unwrap();
+        app.press(a).unwrap();
+        if gesture == "touch" {
+            app.touch(&[TouchPointer::new(
+                1,
+                vec![TouchAction::Down {
+                    target: a.into(),
+                    position: None,
+                }],
+            )])
+            .unwrap();
+        }
+        if gesture == "scroll" {
+            app.run_for(Duration::from_millis(90)).unwrap();
+            app.scroll("id:sidebar-conversations", px(20.0)).unwrap();
+        }
+        app.wait_for("role:button[Guide Needs you]").unwrap();
+        if gesture == "touch" {
+            app.run_for(Duration::from_millis(400)).unwrap();
+        }
+        if gesture == "scroll" {
+            app.scroll("id:sidebar-conversations", px(-20.0)).unwrap();
+            app.run_for(Duration::from_millis(170)).unwrap();
+        }
+        let first = |app: &Headless| bounds_of(app, a).origin.y < bounds_of(app, b).origin.y;
+        assert!(first(&app), "{gesture}");
+        if gesture == "touch" {
+            app.touch(&[TouchPointer::new(1, vec![TouchAction::Cancel])])
+                .unwrap();
+        }
+        app.run_for(Duration::from_millis(500)).unwrap();
+        assert!(!first(&app), "{gesture}");
     }
 }

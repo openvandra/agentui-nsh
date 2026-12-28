@@ -1609,3 +1609,49 @@ fn calendar_secondary_arrows_use_secondary_ink_and_mirror_in_rtl() {
     app.press_key("cmd+shift+d").unwrap();
     check(&app, 180.0);
 }
+
+#[component]
+fn ChoiceGeometry() -> impl IntoElement {
+    view()
+        .items_start()
+        .child(ui::label().text("Staging"))
+        .child(ui::label().child("Notify"))
+        .child(
+            ui::radio_group()
+                .default_value("x")
+                .child(ui::radio_group_item().value("x").test_id("selected")),
+        )
+}
+
+#[test]
+fn label_preserves_the_small_text_line_box_for_descenders() {
+    let mut app = start::<ChoiceGeometry>();
+    app.wait_for("text:Notify").unwrap();
+    for word in ["text:Staging", "text:Notify"] {
+        let bounds = app.screen().layout(word).unwrap().unwrap().bounds;
+        assert!(bounds.size.height >= px(20.0), "{word}: {bounds:?}");
+    }
+}
+
+#[test]
+fn radio_indicator_is_centered_inside_the_border() {
+    let mut app = start::<ChoiceGeometry>();
+    app.wait_for("id:selected").unwrap();
+    let screen = app.screen();
+    let radio = screen.layout("id:selected").unwrap().unwrap();
+    let nodes = screen.layout_nodes();
+    let indicator = nodes
+        .iter()
+        .find(|n| n.parent == screen.id("id:selected").unwrap())
+        .unwrap();
+    let a = radio.bounds;
+    let b = indicator.bounds;
+    assert_eq!(
+        a.origin.x + a.size.width / 2.0,
+        b.origin.x + b.size.width / 2.0
+    );
+    assert_eq!(
+        a.origin.y + a.size.height / 2.0,
+        b.origin.y + b.size.height / 2.0
+    );
+}
