@@ -5193,7 +5193,6 @@ fn measured_tools(
                 .gap(px(if keep { 2.0 } else { 8.0 }))
                 .flex_shrink_0()
                 .self_start()
-                .style_when(move || keep && composer.folded.get(), |s| s.w_full())
                 .on_layout(move |b: &Bounds<Points>| own.set(b.size.width.0))
                 .child(children),
         )
