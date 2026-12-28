@@ -1199,6 +1199,92 @@ fn render_toolbar_measured_tools_fold_and_unfold() {
         .unwrap();
 }
 
+#[component]
+fn KeptToolsDemo() -> impl IntoElement {
+    let width = signal(700.0f32);
+    let level = signal(0u8);
+    let presses = signal(0u32);
+    let resize = move |name: &'static str, size| {
+        nsh_base::button()
+            .test_id(name)
+            .child(name)
+            .on_press(move || width.set(size))
+    };
+    let tools = components::composer_tools()
+        .measure(true)
+        .keep(true)
+        .on_layout_change(move |event: &components::ComposerToolsEvent| {
+            let components::ComposerToolsEvent::LayoutChange(_, next) = event;
+            level.set(*next as u8);
+        })
+        .child(when(
+            move || level.get() < 1,
+            || view().w(px(200.0)).flex_shrink_0(),
+        ))
+        .child(when(
+            move || level.get() < 2,
+            || view().w(px(260.0)).flex_shrink_0(),
+        ))
+        .child(
+            nsh_base::button()
+                .test_id("fixed")
+                .w(px(90.0))
+                .flex_shrink_0()
+                .child("Fixed")
+                .on_press(move || presses.set(presses.get_untracked() + 1)),
+        );
+    view()
+        .p_4()
+        .gap_3()
+        .child(resize("medium", 500.0))
+        .child(resize("small", 340.0))
+        .child(resize("large", 700.0))
+        .child(
+            view().w(move || px(width.get())).child(
+                components::composer()
+                    .one_line(Some(false))
+                    .child(components::composer_editor())
+                    .child(
+                        components::composer_toolbar()
+                            .child(tools)
+                            .child(components::composer_submit()),
+                    ),
+            ),
+        )
+        .child(text(move || format!("Level: {}", level.get())))
+        .child(text(move || format!("Presses: {}", presses.get())))
+}
+
+#[test]
+fn kept_tools_measure_both_folds_and_leave_the_last_button_clickable() {
+    let mut app = start::<KeptToolsDemo>();
+    app.wait_for("Level: 0").unwrap();
+    for (size, level, presses) in [
+        ("id:medium", "Level: 1", "Presses: 1"),
+        ("id:small", "Level: 2", "Presses: 2"),
+    ] {
+        app.press(size).unwrap();
+        app.wait_for(level).unwrap();
+        let fixed = app.screen().layout("id:fixed").unwrap().unwrap().bounds;
+        let options = app
+            .screen()
+            .layout("label:Options")
+            .unwrap()
+            .unwrap()
+            .bounds;
+        assert!((fixed.size.width.0 - 90.0).abs() < 1.0);
+        assert!(fixed.origin.x.0 + fixed.size.width.0 <= options.origin.x.0);
+        app.press("id:fixed").unwrap();
+        app.wait_for(presses).unwrap();
+    }
+    app.press("id:large").unwrap();
+    app.wait_for("Level: 0").unwrap();
+    app.wait_for_gone("label:Options", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:fixed").unwrap();
+    app.wait_for("Presses: 3").unwrap();
+}
+
 // 14. Completion: Sparkles mark, Escape dismisses before stopping, Tab accepts even in fence
 #[component]
 fn CompletionDemo() -> impl IntoElement {

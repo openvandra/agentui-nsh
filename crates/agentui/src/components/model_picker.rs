@@ -2051,6 +2051,29 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
             _ => {}
         }
     });
+    // Let the model keep its natural width while the toolbar decides what
+    // to fold. Try the full label again when its neighbours fold away.
+    let tools = use_context::<super::composer::KeptTools>()
+        .filter(|_| use_context::<super::composer::Pinned>().is_some());
+    let compact_at = signal(None::<(u8, f32)>);
+    if let Some(tools) = tools {
+        effect(move || {
+            let (room, own) = (tools.room.get(), tools.own.get());
+            let level = tools.level.get_untracked();
+            match compact_at.get_untracked() {
+                Some((at, need)) if at != level || room >= need + 1.0 => compact_at.set(None),
+                None if room > 0.0 && own > room + 1.0 => compact_at.set(Some((level, own))),
+                _ => {}
+            }
+        });
+    }
+    let compact = move || {
+        tools.is_some_and(|t| {
+            let level = t.level.get();
+            level == 2 || compact_at.get().is_some_and(|(at, _)| at == level)
+        })
+    };
+    let lead_words = move || !compact() && props.lead.with(Option::is_some);
     // agentui's trigger is `w-fit`: a pill hugs its words; a field, or a
     // trigger given classes (agentui's `className` on it), fills.
     let field = props.field;
@@ -2059,6 +2082,12 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
         .min_w_0()
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
         .style_with(move |s| {
+            if let Some(t) = tools
+                && t.level.get() == 2
+                && t.room.get() > 0.0
+            {
+                return s.max_w(px(t.room.get()));
+            }
             if field.get() || class.with(Option::is_some) {
                 s
             } else {
@@ -2084,13 +2113,9 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                         .class(props.class)
                         .tooltip(tooltip)
                         .accessibility_label(move || Some((mp.labels().trigger)(shown())))
-                        // agentui's `triggerLead`: never cut short, what is
-                        // after it is; set apart by a dot in grey.
+                        // Keep the mark when the words give way to the model.
                         .child(when(
-                            move || {
-                                props.lead.with(Option::is_some)
-                                    || props.lead_icon.with(Option::is_some)
-                            },
+                            move || lead_words() || props.lead_icon.with(Option::is_some),
                             move || {
                                 view()
                                     .test_id("model-picker:trigger-lead")
@@ -2105,19 +2130,15 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                                             .get()
                                             .map(|r| r.render("lead", "lead".into()))
                                     }))
-                                    .child(when(
-                                        move || props.lead.with(Option::is_some),
-                                        move || {
-                                            text(move || props.lead.get().unwrap_or_default())
-                                                .whitespace_nowrap()
-                                        },
-                                    ))
+                                    .child(when(lead_words, move || {
+                                        text(move || props.lead.get().unwrap_or_default())
+                                            .whitespace_nowrap()
+                                    }))
                             },
                         ))
-                        .child(when(
-                            move || props.lead.with(Option::is_some),
-                            move || text("·").flex_shrink_0().style_with(muted_dot),
-                        ))
+                        .child(when(lead_words, move || {
+                            text("·").flex_shrink_0().style_with(muted_dot)
+                        }))
                         .child(when(
                             move || unavailable() && !unset_chosen(),
                             || glyph_stroked(|| IconName::Alert02, None, "2").size_3p5(),
@@ -2146,6 +2167,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                             move || {
                                 !unavailable()
                                     && !unset_chosen()
+                                    && !compact()
                                     && props.show_group.get()
                                     && group_of().is_some()
                                     && dropped.get().is_none()
@@ -2205,6 +2227,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                             move || {
                                 !unavailable()
                                     && !unset_chosen()
+                                    && !compact()
                                     && chosen.get().and_then(|m| m.badge).is_some()
                             },
                             move || {
@@ -2216,6 +2239,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                             move || {
                                 !unavailable()
                                     && !unset_chosen()
+                                    && !compact()
                                     && show_effort()
                                     && current_effort().is_some()
                             },

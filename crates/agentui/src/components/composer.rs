@@ -3206,6 +3206,7 @@ fn tools_sheet(
             Some(icon) => r.child(
                 glyph_stroked(move || icon, None, "2")
                     .size(px(20.0))
+                    .flex_shrink_0()
                     .text_color(color::muted_foreground),
             ),
             None if value.is_some() => r.child(view().size_5().flex_shrink_0()),
@@ -3229,11 +3230,16 @@ fn tools_sheet(
                                 Some(crate::ui::icon::IconTone::Muted),
                                 "2",
                             )
-                            .size_4(),
+                            .size_4()
+                            .flex_shrink_0(),
                         )
                     })
                     .child(words(v))
-                    .child(glyph_stroked(|| IconName::ArrowRight01, None, "2").size(px(14.0))),
+                    .child(
+                        glyph_stroked(|| IconName::ArrowRight01, None, "2")
+                            .size(px(14.0))
+                            .flex_shrink_0(),
+                    ),
             ),
             None => r,
         }
@@ -5000,6 +5006,7 @@ pub fn ComposerToolbar(props: ComposerToolbarProps) -> impl IntoElement {
             move || composer.folded.get() && !composer.compact.get() && !composer.voice.active(),
             move || {
                 tool_button(Some(composer))
+                    .element_ref(&composer.sheet_trigger)
                     .accessibility_label(move || Some(composer.labels.get().options))
                     .disabled(composer.disabled)
                     .test_id(&composer.id("options"))
@@ -5040,6 +5047,13 @@ pub enum ComposerToolsEvent {
     LayoutChange(f64, f64),
 }
 
+// A select opened from the sheet needs a visible anchor after the sheet closes.
+#[derive(Clone, Copy)]
+pub(super) struct FoldedTrigger {
+    pub(super) hidden: Memo<bool>,
+    pub(super) button: ElementRef,
+}
+
 /// The toolbar's tools that a compact composer folds into its sheet
 /// (port-only: agentui hides a compact toolbar's children but those it
 /// keeps, `[&>*:not([data-line-keep])]:hidden`, which TSX tools cannot
@@ -5052,20 +5066,43 @@ pub fn ComposerTools(props: ComposerToolsProps, cx: Scope<ComposerToolsEvent>) -
         let keep = untracked(|| props.keep.get());
         return measured_tools(composer, props.children, keep, cx).into_element();
     }
-    let hidden = move || {
+    let hidden = computed(move || {
         composer.compact.get()
             || composer.voice.active()
             || (composer.folded.get() && !props.keep.get())
-    };
+    });
+    provide_context(FoldedTrigger {
+        hidden,
+        button: composer.sheet_trigger,
+    });
+    let desktop = is_desktop();
     view()
         .flex_row()
         .items_center()
         .min_w_0()
         .gap(px(if phone { 0.0 } else { 2.0 }))
-        .accessibility_elements_hidden(hidden)
-        .style_when(hidden, |s| s.hidden())
+        .accessibility_elements_hidden(move || hidden.get())
+        // A desktop overlay loses its host under display:none even when
+        // anchored to Options. Hide the row outside the measured flow.
+        .style_when(
+            move || hidden.get(),
+            move |s| {
+                if desktop {
+                    s.absolute().size_0().invisible().overflow_hidden()
+                } else {
+                    s.hidden()
+                }
+            },
+        )
         .child(props.children)
         .into_element()
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct KeptTools {
+    pub(super) room: Signal<f32>,
+    pub(super) own: Signal<f32>,
+    pub(super) level: Signal<u8>,
 }
 
 /// A row of tools measured to fold (agentui's `useToolbarFold`, the TSX
@@ -5086,6 +5123,13 @@ fn measured_tools(
     });
     let room = signal(0.0f32);
     let own = signal(0.0f32);
+    if keep {
+        provide_context(KeptTools {
+            room,
+            own,
+            level: composer.fold_level,
+        });
+    }
     let needs: Stored<Vec<f32>> = stored(Vec::new());
     // Checked once the row is quiet: a step taken (or the composer's width
     // changed), the app's tools answer it through JS and lay out again
@@ -5136,8 +5180,8 @@ fn measured_tools(
     view()
         .flex_1()
         .min_w_0()
-        // Measure the whole row before it shrinks, then fit its pinned tools
-        // in the remaining space once the others fold.
+        // Clip at the available room but measure the children's intrinsic
+        // width at every level, including after the first group folds.
         .style_when(move || keep, |s| s.flex_row().overflow_hidden())
         .accessibility_elements_hidden(hidden)
         .style_when(hidden, |s| s.hidden())

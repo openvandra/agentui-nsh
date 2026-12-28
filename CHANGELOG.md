@@ -42,6 +42,9 @@
 - Allowed `ComposerTools` to combine `keep` with `measure` so pinned toolbar
   tools fit the remaining width while nested tools fold, and truncated long
   option values in desktop composer menus.
+- Kept the model name whole in a pinned toolbar until everything else has
+  folded, and let a select opened from the folded `Options` panel stay open,
+  anchored to the visible button.
 - Applied consistent pointer, default, and not-allowed cursors across
   interactive buttons, menu items, choices, pickers, links, and actionable
   labels.
