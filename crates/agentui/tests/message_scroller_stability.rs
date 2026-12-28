@@ -527,8 +527,8 @@ fn CrossInstanceRestoreFixture() -> impl IntoElement {
                     Box::new(move || with_api(|m| m.scroll_to_message("m-12".into(), None))),
                 ))
                 .child(btn(
-                    "focus",
-                    Box::new(move || with_api(MessageScrollerMethods::focus)),
+                    "start",
+                    Box::new(move || with_api(MessageScrollerMethods::scroll_to_start)),
                 ))
                 .child(btn(
                     "measure",
@@ -587,10 +587,11 @@ fn initial_position_restores_saved_position_with_nonzero_intent_across_instances
     let mut app = start_desktop::<CrossInstanceRestoreFixture>();
     app.wait_for("text:Row m-29").unwrap();
 
+    // Going to the start is the reader's own move, so it raises the intent.
+    app.press("id:start").unwrap();
+    app.wait_for("text:Row m-0").unwrap();
     app.press("id:jump").unwrap();
     app.wait_for("text:Row m-12").unwrap();
-    app.press("id:focus").unwrap();
-    app.press_key("up").unwrap();
     std::thread::sleep(Duration::from_millis(100));
 
     app.press("id:measure").unwrap();
@@ -614,7 +615,7 @@ fn initial_position_restores_saved_position_with_nonzero_intent_across_instances
     let saved_intent: f64 = parts.next().unwrap().parse().unwrap();
     assert!(
         saved_intent > 0.0,
-        "expected non-zero intent from reader gesture, got {saved_text}"
+        "expected non-zero intent from the reader, got {saved_text}"
     );
     assert_ne!(saved_id, "m-0");
     assert_ne!(saved_id, "m-29");
@@ -637,8 +638,10 @@ fn initial_position_restores_saved_position_with_nonzero_intent_across_instances
     );
 
     // Within the same instance, a stale restore carrying an older intent is still ignored.
-    app.press("id:focus").unwrap();
-    app.press_key("up").unwrap();
+    app.press("id:start").unwrap();
+    app.wait_for("text:Row m-0").unwrap();
+    app.press("id:jump").unwrap();
+    app.wait_for("text:Row m-12").unwrap();
     app.press("id:stale-restore").unwrap();
     std::thread::sleep(Duration::from_millis(150));
     assert!(
