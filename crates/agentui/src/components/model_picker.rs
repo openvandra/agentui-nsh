@@ -2057,6 +2057,12 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
         .filter(|_| use_context::<super::composer::Pinned>().is_some());
     let compact_at = signal(None::<(u8, f32)>);
     if let Some(tools) = tools {
+        if let Some(pinned) = use_context::<super::composer::PinnedShrinks>() {
+            pinned.0.set(true);
+            cleanup(move || {
+                pinned.0.try_set(false);
+            });
+        }
         effect(move || {
             let (room, own) = (tools.room.get(), tools.own.get());
             let level = tools.level.get_untracked();

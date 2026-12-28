@@ -1330,12 +1330,14 @@ fn KeptModelDemo() -> impl IntoElement {
             ),
         )
         .child(
-            nsh_base::button()
-                .test_id("fixed")
-                .w(px(90.0))
-                .flex_shrink_0()
-                .child("Fixed")
-                .on_press(move || presses.set(presses.get_untracked() + 1)),
+            components::composer_pinned().child(
+                nsh_base::button()
+                    .test_id("fixed")
+                    .w(px(90.0))
+                    .flex_shrink_0()
+                    .child("Fixed")
+                    .on_press(move || presses.set(presses.get_untracked() + 1)),
+            ),
         );
     view()
         .p_4()
