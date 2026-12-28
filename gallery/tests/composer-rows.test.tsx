@@ -25,6 +25,8 @@ test("Row keeps compact chips on one line and reveals overflow", async () => {
   await app.waitFor("id:attachment:file-6");
   await app.press("label:Remove notes-1.pdf");
   await app.waitUntil(() => !app.shows("id:attachment:file-0"));
+  // The next file takes the focus a frame later.
+  await app.wait(50);
   await app.keyboard.press("backspace");
   await app.waitUntil(() => !app.shows("id:attachment:file-1"));
   await app.press("label:Send");

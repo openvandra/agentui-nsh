@@ -162,6 +162,8 @@ struct Places {
     parts: HashMap<SharedString, RowParts>,
     heights: HashMap<SharedString, f32>,
     positions: HashMap<SharedString, usize>,
+    /// Rows inserted in this turn, whose anchor may still be on its way.
+    added: Vec<SharedString>,
     watchers: Vec<Rc<Watcher>>,
     checking: bool,
     recheck: bool,
@@ -566,8 +568,20 @@ impl Scroller {
                 return (None, false);
             }
             let mut positions = HashMap::with_capacity(keys.len());
+            let settled = p.added.is_empty();
             for (i, key) in keys.iter().enumerate() {
+                if !p.positions.contains_key(key) {
+                    p.added.push(key.clone());
+                }
                 positions.insert(key.clone(), i);
+            }
+            if settled && !p.added.is_empty() {
+                let me = Rc::downgrade(self);
+                set_timeout(Duration::ZERO, move || {
+                    if let Some(me) = me.upgrade() {
+                        me.places.borrow_mut().added.clear();
+                    }
+                });
             }
             p.serial += 1;
             let holding = self.holding_end.get_untracked();
@@ -1440,8 +1454,10 @@ pub fn MessageScroller(
             keys.with(|_| ());
             let anchor = props.scroll_anchor.get();
             untracked(|| {
-                let fresh =
-                    anchor.filter(|id| !scroller.places.borrow().positions.contains_key(id));
+                let fresh = anchor.filter(|id| {
+                    let p = scroller.places.borrow();
+                    !p.positions.contains_key(id) || p.added.contains(id)
+                });
                 let relocated = scroller.reconcile_keys(props.initial_position.get());
                 scroller.update_spacer();
                 if !relocated {

@@ -11,6 +11,6 @@ phoneTest("Sidebar PhoneGroups switches grouping and closes after selection", as
   await app.press("role:tab[Locations]");
   expect(app.count("role:button[linux-box]")).toBe(1);
   await app.press("role:button[Unassigned example]");
-  expect(app.count("role:dialog")).toBe(0);
+  await app.waitUntil(() => app.count("role:dialog") === 0);
   expect(app.texts()).toContain("Selected");
 });
