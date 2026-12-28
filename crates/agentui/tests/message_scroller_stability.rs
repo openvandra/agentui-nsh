@@ -331,7 +331,7 @@ fn mid_reading_stays_stable_when_above_row_grows_and_tail_streams() {
 
     app.press("id:jump-m12").unwrap();
     app.wait_for("text:Row m-12").unwrap();
-    std::thread::sleep(Duration::from_millis(120));
+    app.wait(Duration::from_millis(120)).unwrap();
 
     let box_top = app
         .screen()
@@ -357,7 +357,7 @@ fn mid_reading_stays_stable_when_above_row_grows_and_tail_streams() {
     app.press("id:stream-grow").unwrap();
     app.press("id:append-row").unwrap();
     app.press("id:grow-above").unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    app.wait(Duration::from_millis(200)).unwrap();
 
     let after = app
         .screen()

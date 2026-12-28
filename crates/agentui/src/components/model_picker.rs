@@ -2082,6 +2082,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
     view()
         .min_w_0()
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
+        .style_when(move || tools.is_some(), |s| s.flex_shrink(1.0))
         .style_with(move |s| {
             if field.get() || class.with(Option::is_some) {
                 s

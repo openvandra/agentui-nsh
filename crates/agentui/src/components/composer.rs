@@ -5238,12 +5238,15 @@ pub struct ComposerPinnedProps {
 pub fn ComposerPinned(props: ComposerPinnedProps) -> impl IntoElement {
     let composer = composer_cx();
     provide_context(Pinned(composer.line));
+    // Only a measured row counts on it to give way.
+    let shrinks = use_context::<KeptTools>().is_some();
     let phone = idiom() == Idiom::Phone;
     let hidden = move || composer.line.get() || composer.voice.active();
     view()
         .flex_row()
         .items_center()
         .min_w_0()
+        .style_when(move || shrinks, |s| s.flex_shrink(1.0))
         .gap(px(if phone { 0.0 } else { 2.0 }))
         .accessibility_elements_hidden(hidden)
         .style_when(hidden, |s| s.hidden())

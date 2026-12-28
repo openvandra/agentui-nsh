@@ -1363,7 +1363,10 @@ fn a_long_model_name_gives_way_to_the_kept_tools_beside_it() {
     let mut app =
         start_with::<KeptModelDemo>(Idiom::Desktop, Os::MacOs, ColorScheme::Light, 1280.0, 720.0);
     app.wait_for("Level: 0").unwrap();
-    let bounds = |app: &mut Headless, id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let bounds = |app: &mut Headless, id: &str| {
+        app.wait_for(id).unwrap();
+        app.screen().layout(id).unwrap().unwrap().bounds
+    };
     let full = bounds(&mut app, "id:picker").size.width.0;
     app.press("id:small").unwrap();
     app.wait_for("Level: 2").unwrap();
