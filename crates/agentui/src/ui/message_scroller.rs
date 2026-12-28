@@ -414,7 +414,12 @@ impl Scroller {
     }
 
     fn new_intent(&self, end: bool) {
-        self.places.borrow_mut().restored = true;
+        {
+            let mut p = self.places.borrow_mut();
+            p.restored = true;
+            // The reader went elsewhere: no late anchor takes them back.
+            p.added.clear();
+        }
         let intent = self.state.with_untracked(|s| s.intent + 1.0);
         self.state.update(|s| {
             s.intent = intent;

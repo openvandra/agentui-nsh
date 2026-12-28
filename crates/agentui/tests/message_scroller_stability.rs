@@ -649,3 +649,93 @@ fn initial_position_restores_saved_position_with_nonzero_intent_across_instances
         "stale same-instance restore with old intent should have been rejected"
     );
 }
+
+#[component]
+fn LateAnchorFixture() -> impl IntoElement {
+    let me = component_ref::<agentui::ui::MessageScroller>();
+    let keys = signal(
+        (0..30)
+            .map(|i| SharedString::from(format!("m-{i}")))
+            .collect::<Vec<_>>(),
+    );
+    let anchor = signal(None::<SharedString>);
+    // A handler or a timer applies its changes together; in a task each one
+    // reaches the scroller on its own, as they do from a page.
+    let send = move |leave: bool| {
+        spawn(async move {
+            keys.update(|k| k.push("sent-1".into()));
+            anchor.set(Some("sent-1".into()));
+            if leave {
+                me.api::<MessageScrollerMethods>()
+                    .expect("the scroller is mounted")
+                    .scroll_to_start();
+            }
+            keys.update(|k| k.push("reply-1".into()));
+        });
+    };
+    view()
+        .size_full()
+        .flex_col()
+        .child(
+            nsh_base::button()
+                .test_id("send")
+                .on_press(move || send(false))
+                .child(text("send")),
+        )
+        .child(
+            nsh_base::button()
+                .test_id("send-and-leave")
+                .on_press(move || send(true))
+                .child(text("send-and-leave")),
+        )
+        .child(
+            view().flex_1().min_h_0().child(
+                agentui::ui::message_scroller()
+                    .component_ref(&me)
+                    .test_id(Some("transcript".into()))
+                    .keys(move || keys.get())
+                    .scroll_anchor(move || anchor.get())
+                    .render_item(|row: &MessageScrollerRow| {
+                        view()
+                            .test_id(&row.key)
+                            .h(px(80.0))
+                            .child(text(format!("Row {}", row.key)))
+                            .into_element()
+                    }),
+            ),
+        )
+}
+
+/// How far below the top of the transcript `row` starts.
+fn row_top(app: &Headless, row: &str) -> f32 {
+    let y = |id: &str| {
+        app.screen()
+            .layout(id)
+            .unwrap()
+            .map_or(f32::INFINITY, |l| l.bounds.origin.y.0)
+    };
+    y(row) - y("id:transcript")
+}
+
+#[test]
+fn an_anchor_set_after_its_row_is_followed() {
+    let mut app = start_desktop::<LateAnchorFixture>();
+    app.wait_for("id:send").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    app.press("id:send").unwrap();
+    app.wait_for("text:Row sent-1").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let top = row_top(&app, "id:sent-1");
+    assert!(top.abs() < 2.0, "the sent row is {top} from the top");
+}
+
+#[test]
+fn a_reader_who_left_a_new_anchor_is_not_pulled_back() {
+    let mut app = start_desktop::<LateAnchorFixture>();
+    app.wait_for("id:send-and-leave").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    app.press("id:send-and-leave").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let top = row_top(&app, "id:m-0");
+    assert!(top.abs() < 2.0, "the first row is {top} from the top");
+}
