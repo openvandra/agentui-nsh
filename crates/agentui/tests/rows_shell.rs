@@ -645,6 +645,7 @@ fn sidebar_update_parts() {
         project_menu: false,
         conversation_menu: false,
         collapse_completed_children: false,
+        compact: None,
     };
     let rows = best(&|| {
         std::hint::black_box(model::rows(&input, &n));

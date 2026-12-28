@@ -539,6 +539,7 @@ pub fn trigger(
     )
     .otherwise(move || {
         nsh_base::button()
+            .when(!pointer, crate::press::control)
             .element_ref(&popup.anchor)
             .expanded(move || (!pointer).then(|| popup.is_open()))
             .has_popup(!pointer)
@@ -1234,7 +1235,8 @@ pub fn held_menu(menu: HeldMenu, look: MenuLook) -> AnyElement {
         }
     };
     let look = Rc::new(look);
-    let phone = matches!(idiom(), Idiom::Phone);
+    // Android menus are bottom sheets on both screens of a foldable.
+    let phone = matches!(idiom(), Idiom::Phone) || os() == nsh_core::platform::Os::Android;
     let backdrop = move || phone.then(|| SharedString::from(SCRIM_CLASS));
     let class = move |l: &MenuLook| {
         if phone {
@@ -1332,8 +1334,13 @@ pub fn held_menu(menu: HeldMenu, look: MenuLook) -> AnyElement {
 
 fn phone_menu_class(class: Option<SharedString>) -> SharedString {
     let base = class.unwrap_or_default();
+    let foot = if os() == nsh_core::platform::Os::Android {
+        format!(" pb-[{}px]", safe_area().bottom.0.round() + 12.0)
+    } else {
+        String::new()
+    };
     SharedString::from(format!(
-        "{base} w-full min-w-0 rounded-t-xl rounded-b-none border-t border-border shadow-none{}",
+        "{base} w-full min-w-0 rounded-t-xl rounded-b-none border-t border-border shadow-none{foot}{}",
         clear_sides(true, true, 4.0)
     ))
 }
@@ -2100,7 +2107,7 @@ pub fn close(
         move || render.with(Option::is_some),
         move || render.place(move |e| e.on_press(press)),
     )
-    .otherwise(move || nsh_base::button().on_press(press).child(children))
+    .otherwise(move || crate::press::button().on_press(press).child(children))
     .into_element()
 }
 

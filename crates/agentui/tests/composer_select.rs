@@ -55,6 +55,67 @@ fn narrow_toolbar_keeps_the_mode_name_but_hides_the_value() {
 }
 
 #[component]
+fn FoldedSelect() -> impl IntoElement {
+    use agentui::components::{
+        ComposerMode, ComposerToolItem, composer, composer_mode_picker, composer_toolbar,
+        composer_tools,
+    };
+    let open = signal(false);
+    let picker = composer_mode_picker()
+        .open(move || Some(open.get()))
+        .on_open_change(move |next: &bool| open.set(*next))
+        .value("Ask first")
+        .modes(
+            ["Ask first", "Full access"]
+                .map(|name| ComposerMode {
+                    value: name.into(),
+                    label: name.into(),
+                    description: None,
+                    icon: None,
+                    tone: None,
+                })
+                .to_vec(),
+        );
+    view().w(px(360.0)).child(
+        composer()
+            .one_line(Some(false))
+            .tool_items(vec![ComposerToolItem {
+                id: "mode".into(),
+                label: "Permissions".into(),
+                value: Some("Ask first".into()),
+                ..Default::default()
+            }])
+            .on_tool_press(move |_: &SharedString| open.set(true))
+            .child(
+                composer_toolbar().child(
+                    composer_tools()
+                        .measure(true)
+                        .keep(true)
+                        .child(composer_tools().child(picker)),
+                ),
+            ),
+    )
+}
+
+#[test]
+fn a_folded_select_stays_open_after_options_closes() {
+    let mut app = start::<FoldedSelect>(Idiom::Desktop, Os::MacOs);
+    let row = "role:button[Permissions: Ask first]";
+    let timeout = std::time::Duration::from_secs(2);
+    app.wait_for("id:composer:options").unwrap();
+    app.press("id:composer:options").unwrap();
+    app.wait_for(row).unwrap();
+    app.press(row).unwrap();
+    app.wait_for_gone(row, timeout).unwrap();
+    app.wait_for("role:option[Full access]").unwrap();
+    app.settle();
+    app.press("role:option[Full access]").unwrap();
+    app.wait_for_gone("role:option", timeout).unwrap();
+    app.press_key("space").unwrap();
+    app.wait_for(row).unwrap();
+}
+
+#[component]
 fn PickerAfterEditor() -> impl IntoElement {
     use agentui::components::{composer, composer_editor, composer_toolbar};
     composer()

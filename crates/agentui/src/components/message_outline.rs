@@ -768,7 +768,7 @@ fn outline_pill_bar(
         .mb_1()
         .style_with(|s| s.bg(color::background()))
         .child(
-            nsh_base::button()
+            crate::press::button()
                 .element_ref(&popup.anchor)
                 .test_id("message-outline-trigger")
                 .expanded(move || Some(open.get()))
@@ -929,7 +929,7 @@ fn outline_nav(
                     let select = select.clone();
                     let current = move || i.get() == active.get();
                     let read = move || i.get() < active.get();
-                    nsh_base::button()
+                    crate::press::button()
                         .selected(current)
                         .accessibility_label(move || Some(h.with(|h| h.text.clone())))
                         .on_press(move || select(i.get_untracked()))

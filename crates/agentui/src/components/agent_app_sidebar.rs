@@ -89,7 +89,10 @@
 
 use std::rc::Rc;
 
-use nsh_core::{AccessibilityValue, element::Idiom, keymap::When, platform::Os, prelude::*};
+use nsh_core::{
+    AccessibilityValue, TouchEvent, TouchPhase, element::Idiom, keymap::When, platform::Os,
+    prelude::*,
+};
 // The idiom JS sees: over the prelude's.
 use crate::platform::idiom;
 use crate::scroll::{page_list, page_scroll};
@@ -161,6 +164,16 @@ pub struct AppConversation {
     /// under its parent when `collapse_completed_children` is enabled.
     #[prop(default)]
     pub completed: bool,
+    /// Last stop in Unix milliseconds, zero when unknown.
+    #[prop(default)]
+    pub stopped_ms: f64,
+    /// Always keep this row visible when compacting children.
+    #[prop(default)]
+    pub keep_visible: bool,
+    /// Keep this row's status on the row itself instead of rolling it up to
+    /// collapsed ancestors.
+    #[prop(default)]
+    pub local_status: bool,
     /// The conversations started from it, under it.
     #[prop(default)]
     pub children: Vec<AppConversation>,
@@ -456,9 +469,15 @@ pub struct AgentAppSidebarLabels {
     /// Collapsed completed child conversations row template (default `"{n} completed"`).
     #[prop(default = AgentAppSidebarLabels::default().completed_children)]
     pub completed_children: SharedString,
+    /// Accessible name of the inline disclosure, with its direct child count.
+    #[prop(default = AgentAppSidebarLabels::default().more_conversations)]
+    pub more_conversations: SharedString,
     /// The statuses' words.
     #[prop(default)]
     pub status: StatusLabels,
+    /// Status words when a row's mark is rolled up from collapsed subconversations.
+    #[prop(default = AgentAppSidebarLabels::default().subconversation_status)]
+    pub subconversation_status: StatusLabels,
     /// Why a project cannot be used.
     #[prop(default = AgentAppSidebarLabels::default().unavailable)]
     pub unavailable: Says,
@@ -520,7 +539,14 @@ impl Default for AgentAppSidebarLabels {
             hide_children: says_count(|c, n| format!("Hide {} under {c}", under(n))),
             show_children: says_count(|c, n| format!("Show {} under {c}", under(n))),
             completed_children: "{n} completed".into(),
+            more_conversations: "{n} more conversations".into(),
             status: StatusLabels::default(),
+            subconversation_status: StatusLabels {
+                running: "A subconversation is running".into(),
+                waiting: "A subconversation needs you".into(),
+                error: "A subconversation failed".into(),
+                unread: "A subconversation has a new reply".into(),
+            },
             unavailable: says(|r| format!("Unavailable: {r}")),
             resize: "Sidebar width".into(),
         }
@@ -604,8 +630,13 @@ pub struct AgentAppSidebarProps {
     /// Draws a conversation's custom icon when `drawn_icon` is true.
     pub render_icon: Prop<Option<Renderer<AppConversation>>>,
     /// Collapse completed, non-pending child conversations under a toggle row.
+    /// Ignored when `compact_children` is also enabled.
     #[prop(default)]
     pub collapse_completed_children: Prop<bool>,
+    /// Keep active, current and up to three recent children in view. Reveal the rest inline.
+    /// Takes precedence over `collapse_completed_children` when both are enabled.
+    #[prop(default)]
+    pub compact_children: Prop<bool>,
     /// The conversations a project or the group lists: `f64::INFINITY` for all.
     #[prop(default = 5.0)]
     pub shown: Prop<f64>,
@@ -724,7 +755,7 @@ fn row_action_button(
     shown: Option<Signal<bool>>,
     extra: impl Fn() -> &'static str + 'static,
 ) -> nsh_base::ButtonElement {
-    let b = nsh_base::button()
+    let b = crate::press::button()
         .accessibility_label(label)
         .size_6()
         .items_center()
@@ -781,6 +812,14 @@ fn gives_way<E: Element>(e: E, has_actions: bool) -> E {
     }
 }
 
+/// Fades a row's trailing item in place for the desktop hover menu without
+/// collapsing its layout box.
+fn fade_for_menu(e: View, menu_open: Signal<bool>) -> View {
+    e.style_with(move |s| if menu_open.get() { s.opacity(0.0) } else { s })
+        .group_hover(|s| s.opacity(0.0))
+        .group_focus_within(|s| s.opacity(0.0))
+}
+
 /// The props a cell reads.
 #[derive(Clone, Copy)]
 struct Data {
@@ -793,9 +832,49 @@ struct Data {
     render_icon: Prop<Option<Renderer<AppConversation>>>,
 }
 
+// All input methods feed the same placement hold. The trailing pause
+// bridges touch-up to a press or momentum scroll, and brief pointer exits.
+#[derive(Clone, Copy)]
+struct Interaction {
+    owner: Owner,
+    over: Signal<bool>,
+    down: Signal<bool>,
+    recent: Signal<bool>,
+    timer: Stored<Option<Spawned<()>>>,
+    pressed: Stored<Option<SharedString>>,
+}
+
+impl Interaction {
+    fn pause(self) {
+        if let Some(timer) = self.timer.replace(None) {
+            timer.cancel();
+        }
+        self.recent.set(true);
+        let timer = self.owner.run(|| {
+            set_timeout(std::time::Duration::from_millis(300), move || {
+                self.recent.set(false);
+            })
+        });
+        self.timer.replace(Some(timer));
+    }
+
+    fn touch(self, e: &TouchEvent) {
+        match e.phase {
+            TouchPhase::Start => self.down.set(true),
+            TouchPhase::End | TouchPhase::Cancel => {
+                self.pause();
+                self.down.set(e.points.iter().any(|p| !p.changed));
+            }
+            TouchPhase::Move => {}
+        }
+    }
+}
+
 /// The context a cell needs: the sidebar's own handles.
 #[derive(Clone, Copy)]
 struct Cx {
+    interaction: Interaction,
+    current: Prop<Option<AppCurrent>>,
     props: Data,
     events: Scope<AgentAppSidebarEvent>,
     labels: Memo<AgentAppSidebarLabels>,
@@ -807,6 +886,10 @@ struct Cx {
 impl Cx {
     /// Going to a target: the app's, and a phone's sheet closes.
     fn go(&self, target: AppTarget) {
+        self.interaction
+            .pressed
+            .replace(target.conversation.clone());
+        self.interaction.pause();
         self.events.emit(AgentAppSidebarEvent::Select(target));
         if let Some(s) = self.sidebar {
             (s.set_open_mobile.get())(false);
@@ -965,7 +1048,7 @@ fn go_button(
                 .children(children())
                 .into_element();
         }
-        nsh_base::button()
+        crate::press::button()
             .accessibility_label(move || Some(label()))
             .selected(current)
             .on_press(move || cx.go(target()))
@@ -1010,10 +1093,12 @@ fn status_mark(
 /// A row's menu: on desktop its hover/focus "…" button at the row's end and
 /// secondary click; on touch opened by long-pressing the row (or via screen
 /// reader actions) with the row's full title at the top of the menu.
+#[allow(clippy::too_many_arguments)]
 fn row_menu(
     cx: Cx,
     open: Signal<bool>,
     label: impl Fn() -> SharedString + 'static,
+    status_hint: impl Fn() -> Option<SharedString> + Copy + 'static,
     full_title: impl Fn() -> SharedString + Copy + 'static,
     title_test_id: SharedString,
     two: bool,
@@ -1039,7 +1124,15 @@ fn row_menu(
             .accessible(false)
             .into_element()
     } else {
-        row_action_button(label, IconName::MoreHorizontal, Some(open), || "").into_element()
+        // Carry the row's status text as the trigger tooltip since the hover
+        // menu replaces the rightmost status slot under the pointer.
+        row_action_button(label, IconName::MoreHorizontal, Some(open), || "")
+            .tooltip(
+                crate::ui::tooltip::tooltip()
+                    .disabled(move || open.get() || status_hint().is_none())
+                    .child(text(move || status_hint().unwrap_or_default())),
+            )
+            .into_element()
     };
     let host = view()
         .absolute()
@@ -1141,7 +1234,7 @@ fn group_action(
     label: impl Fn() -> SharedString + 'static,
     group: impl Fn() -> Option<SharedString> + 'static,
 ) -> AnyElement {
-    nsh_base::button()
+    crate::press::button()
         .accessibility_label(label)
         .absolute()
         .bottom_1()
@@ -1175,7 +1268,7 @@ fn group_cell(cx: Cx, row: impl Fn() -> Option<GroupHead> + Copy + 'static) -> A
         .relative()
         .app_class(move || class(&[cx.px(), if g(|g| g.first) { "pt-2" } else { "pt-4" }]))
         .child(
-            nsh_base::button()
+            crate::press::button()
                 .accessibility_label(label)
                 .expanded(move || Some(g(|g| g.open)))
                 .on_press(move || {
@@ -1432,7 +1525,7 @@ fn project_cell(cx: Cx, row: impl Fn() -> Option<ProjectHead> + Copy + 'static) 
                     .children(content())
                     .into_element();
             }
-            nsh_base::button()
+            crate::press::button()
                 .accessibility_label(label)
                 .expanded(move || Some(p(|p| p.open)))
                 .on_press(toggle)
@@ -1518,6 +1611,7 @@ fn project_cell(cx: Cx, row: impl Fn() -> Option<ProjectHead> + Copy + 'static) 
                             untracked(move || row().map(|p| project_label(&p)).unwrap_or_default());
                         cx.labels.with(|l| (l.project_menu)(name))
                     },
+                    move || None,
                     move || row().map(|p| project_label(&p)).unwrap_or_default(),
                     untracked(id),
                     false,
@@ -1586,7 +1680,12 @@ fn find_conversation(props: &Data, id: &str) -> Option<AppConversation> {
 fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElement {
     let l = move |f: fn(&Line) -> bool| row().is_some_and(|l| f(&l));
     let id = move || row().map(|l| l.id).unwrap_or_default();
+    let active = computed(move || {
+        cx.current
+            .with(|current| current.as_ref().and_then(|c| c.conversation.as_ref()) == Some(&id()))
+    });
     let depth = move || row().map_or(0, |l| l.depth);
+    let more = move || row().and_then(|l| l.more).unwrap_or(0);
     let hidden = move || {
         row().map_or(0, |l| {
             if l.parent && !l.open {
@@ -1596,7 +1695,17 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
             }
         })
     };
-    let status = move || row().and_then(|l| l.status);
+    let own_status = move || row().and_then(|l| l.status);
+    let folded_status = move || row().and_then(|l| l.folded_status);
+    let status = move || own_status().or_else(folded_status);
+    let status_from_child = move || own_status().is_none() && folded_status().is_some();
+    let status_word = move |st: ConversationStatus| {
+        if status_from_child() {
+            cx.labels.with(|x| x.subconversation_status.of(st))
+        } else {
+            cx.labels.with(|x| x.status.of(st))
+        }
+    };
     let two = move || l(|l| l.detail.is_some());
     let has_drawn = move || l(|l| l.drawn_icon) && cx.props.render_icon.with(Option::is_some);
     let has_icon = move || has_drawn() || l(|l| l.icon.is_some());
@@ -1615,6 +1724,9 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
             if let Some(st) = l.status {
                 s.push(' ');
                 s.push_str(&cx.labels.with(|x| x.status.of(st)));
+            } else if let Some(st) = l.folded_status {
+                s.push(' ');
+                s.push_str(&cx.labels.with(|x| x.subconversation_status.of(st)));
             }
             s.into()
         })
@@ -1631,13 +1743,6 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                     | ConversationStatus::Error
             )
         );
-        let room = if !l(|l| l.menu) || touch() {
-            ""
-        } else if menu_open.get() {
-            "pe-9"
-        } else {
-            "group-hover:pe-9 group-focus-within:pe-9"
-        };
         class(&[
             ROW,
             if two() {
@@ -1661,13 +1766,12 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                 ""
             },
             if d > 0 { "ps-2" } else { "" },
-            if l(|l| l.active) { CURRENT } else { "" },
+            if active.get() { CURRENT } else { "" },
             if stands {
                 "text-sidebar-foreground"
             } else {
                 ""
             },
-            room,
         ])
     };
     let line_box = move || {
@@ -1692,7 +1796,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                             let conv = find_conversation(&cx.props, &cid)?;
                             Some(render.render(SharedString::from(format!("icon:{cid}")), conv))
                         }));
-                    if untracked(move || l(|l| l.parent)) && !touch() {
+                    if untracked(move || l(|l| l.parent && l.more.is_none())) && !touch() {
                         el.group_hover(|s| s.opacity(0.0)).into_element()
                     } else {
                         el.into_element()
@@ -1706,7 +1810,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                     )
                     .size_4()
                     .test_id(&format!("sidebar-icon:{}", untracked(id)));
-                    if untracked(move || l(|l| l.parent)) && !touch() {
+                    if untracked(move || l(|l| l.parent && l.more.is_none())) && !touch() {
                         icon.group_hover(|s| s.opacity(0.0)).into_element()
                     } else {
                         icon.into_element()
@@ -1760,47 +1864,97 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                         })))
                 }))
                 .into_element(),
-            view()
-                .flex_row()
-                .flex_shrink_0()
-                .items_center()
-                .gap_2()
-                .app_class(move || class(&[if two() { "h-6" } else { "" }]))
-                .child(status_mark(cx, status))
-                .child(when(
-                    move || l(|l| l.mark.is_some()),
-                    move || {
-                        glyph_stroked(
-                            move || {
-                                row()
-                                    .and_then(|l| l.mark)
-                                    .map_or(IconName::Folder01, |m| m.0)
-                            },
-                            Some(IconTone::Muted),
-                            "2",
-                        )
-                        .size_4()
-                        .test_id(&format!("sidebar-mark:{}", untracked(id)))
-                        .accessible(true)
-                        .role(AccessibilityRole::Image)
-                        .label(move || row().and_then(|l| l.mark).map(|m| m.1).unwrap_or_default())
-                    },
-                ))
-                .child(when(
-                    move || l(|l| l.time.is_some() || l.timed),
-                    move || {
-                        gives_way(
+            {
+                let has_menu_hover = untracked(move || l(|l| l.menu)) && !touch();
+                // Pin a fixed 16pt status column at the very end of every row so
+                // time, mark, and the inline fold count flow to its left by true
+                // width without pushing status or needing width guesses.
+                let status_slot = view()
+                    .test_id(&format!("sidebar-status:{}", untracked(id)))
+                    .size_4()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .child(when(
+                        move || status().is_some(),
+                        move || {
+                            conversation_status_mark()
+                                .status(status)
+                                .label(move || {
+                                    status_word(status().unwrap_or(ConversationStatus::Unread))
+                                })
+                        },
+                    ));
+                let status_slot: AnyElement = if has_menu_hover {
+                    fade_for_menu(status_slot, menu_open).into_element()
+                } else {
+                    status_slot.into_element()
+                };
+                view()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
+                    .app_class(move || class(&[if two() { "h-6" } else { "" }]))
+                    .child(when(
+                        move || l(|l| l.time.is_some() || l.timed),
+                        move || {
                             text(move || row().and_then(|l| l.time).unwrap_or_default())
                                 .accessible(false)
+                                .flex_shrink_0()
                                 .min_w_9()
-                                .app_class(Some(SharedString::from(format!(
-                                    "{ROW_META} text-end"
-                                )))),
-                            untracked(move || l(|l| l.menu)) && !touch(),
-                        )
-                    },
-                ))
-                .into_element(),
+                                .app_class(Some(SharedString::from(format!("{ROW_META} text-end"))))
+                        },
+                    ))
+                    .child(when(
+                        move || l(|l| l.mark.is_some()),
+                        move || {
+                            view().size_4().flex_shrink_0().child(
+                                glyph_stroked(
+                                    move || {
+                                        row()
+                                            .and_then(|l| l.mark)
+                                            .map_or(IconName::Folder01, |m| m.0)
+                                    },
+                                    Some(IconTone::Muted),
+                                    "2",
+                                )
+                                .size_4()
+                                .test_id(&format!("sidebar-mark:{}", untracked(id)))
+                                .accessible(true)
+                                .role(AccessibilityRole::Image)
+                                .label(move || {
+                                    row().and_then(|l| l.mark).map(|m| m.1).unwrap_or_default()
+                                }),
+                            )
+                        },
+                    ))
+                    .child(when(
+                        move || more() > 0,
+                        move || {
+                            // Reserve the overlaid `sidebar-more` button's exact inline width
+                            // immediately left of the fixed 16pt status slot.
+                            view()
+                                .flex_row()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.0)
+                                .pointer_events(PointerEvents::None)
+                                .accessible(false)
+                                .app_class(move || {
+                                    class(&[
+                                        "gap-0.5 px-1 text-xs h-4",
+                                        if touch() { "min-w-11" } else { "min-w-8" },
+                                    ])
+                                })
+                                .child(view().size(px(14.0)).flex_shrink_0())
+                                .child(text(move || more().to_string()).accessible(false))
+                        },
+                    ))
+                    .child(status_slot)
+                    .into_element()
+            },
         ]
     };
     let target = move || AppTarget {
@@ -1842,7 +1996,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
             depth,
             move || row().map_or(0, |l| l.rails),
             move || row().and_then(|l| l.branch),
-            move || l(|l| l.parent && l.open),
+            move || l(|l| l.stem),
             two,
             untracked(id),
             move || if cx.inset.get() { 0.0 } else { 8.0 },
@@ -1851,11 +2005,71 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
             cx,
             target,
             label,
-            move || l(|l| l.active),
+            move || active.get(),
             button_class,
             Some(line_touch_menu),
             content,
         ))
+        .child(when(move || more() > 0, move || {
+            let open = move || l(|l| l.open);
+            crate::press::button()
+                .test_id(&format!("sidebar-more:{}", untracked(id)))
+                .accessibility_label(move || {
+                    cx.labels.with(|x| {
+                        SharedString::from(
+                            x.more_conversations.replace("{n}", &more().to_string()),
+                        )
+                    })
+                })
+                .expanded(move || Some(open()))
+                .on_press(move || {
+                    let next = !untracked(open);
+                    crate::shell::motion::animate_fold();
+                    cx.fold.set(format!("{}:more", untracked(id)), next);
+                })
+                .absolute()
+                .style_with(move |s| {
+                    s.top(px(if touch() {
+                        if two() { 2.0 } else { 0.0 }
+                    } else if two() {
+                        4.0
+                    } else {
+                        2.0
+                    }))
+                })
+                .flex_row()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .app_class(move || {
+                    // Always sits directly left of the fixed 16pt trailing status slot
+                    // (padding 8pt + status 16pt + gap 8pt = 32pt inset / 40pt flat).
+                    class(&[
+                        "gap-0.5 px-1 rounded-md text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 ring-sidebar-ring",
+                        if touch() {
+                            "min-w-11 h-11"
+                        } else {
+                            "min-w-8 h-7"
+                        },
+                        if cx.inset.get() { "end-8" } else { "end-10" },
+                    ])
+                })
+                .child(
+                    glyph_stroked(
+                        move || {
+                            if open() {
+                                IconName::ArrowDown01
+                            } else {
+                                IconName::ArrowRight01
+                            }
+                        },
+                        None,
+                        "2",
+                    )
+                    .size(px(14.0)),
+                )
+                .child(text(move || more().to_string()).accessible(false))
+        }))
         .child(when(
             move || l(|l| l.menu),
             move || {
@@ -1866,6 +2080,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                         let title = untracked(move || row().map(|l| l.title).unwrap_or_default());
                         cx.labels.with(|x| (x.conversation_menu)(title))
                     },
+                    move || status().map(status_word),
                     move || row().map(|l| l.title).unwrap_or_default(),
                     untracked(id),
                     untracked(two),
@@ -1879,9 +2094,9 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
             },
         ))
         .child(when(
-            move || l(|l| l.parent),
+            move || l(|l| l.parent && l.more.is_none()),
             move || {
-                let fold = nsh_base::button()
+                let fold = crate::press::button()
                     .accessibility_label(move || {
                         let (title, n, open) = row().map_or_else(Default::default, |l| {
                             (l.title, f64::from(l.descendants), l.open)
@@ -2143,7 +2358,7 @@ fn completed_toggle_cell(
             move || if cx.inset.get() { 0.0 } else { 8.0 },
         ))
         .child(
-            nsh_base::button()
+            crate::press::button()
                 .test_id(&format!("sidebar-completed-toggle:{parent_id}"))
                 .accessibility_label(label)
                 .expanded(move || Some(open()))
@@ -2280,7 +2495,9 @@ fn kind(row: Option<&Row>) -> Kind {
 /// (an equal row wakes nothing), drawn by its kind.
 fn cell(cx: Cx, rows: Memo<Vec<Row>>, at: Position) -> AnyElement {
     let row = computed(move || rows.with(|r| r.get(at.index()).cloned()));
-    let k = computed(move || row.with(|r| kind(r.as_ref())));
+    // A recycled slot may receive another row of the same kind. Rebind
+    // mount-time IDs and local state only when its identity changes.
+    let identity = computed(move || row.with(|r| (kind(r.as_ref()), r.as_ref().map(Row::key))));
     macro_rules! of {
         ($v:ident) => {
             move || {
@@ -2294,7 +2511,7 @@ fn cell(cx: Cx, rows: Memo<Vec<Row>>, at: Position) -> AnyElement {
             }
         };
     }
-    dynamic(move || match k.get() {
+    dynamic(move || match identity.get().0 {
         Kind::Heading => untracked(|| heading_cell(cx, of!(Heading))),
         Kind::Group => untracked(|| group_cell(cx, of!(Group))),
         Kind::Project => untracked(|| project_cell(cx, of!(Project))),
@@ -2336,12 +2553,44 @@ pub fn AgentAppSidebar(
                 .with(|g| model::names(p.as_deref(), g.as_deref(), grouped.get()))
         })
     });
+    let interaction = Interaction {
+        owner: Owner::current(),
+        over: signal(false),
+        down: signal(false),
+        recent: signal(false),
+        timer: stored(None),
+        pressed: stored(None),
+    };
+    let held = computed(move || {
+        interaction.over.get() || interaction.down.get() || interaction.recent.get()
+    });
+    // Going to a visible row only changes its highlight. Keep the original
+    // path and recent slots until release. External navigation must still
+    // reveal a hidden destination.
+    let path = stored(None::<AppCurrent>);
+    let layout_current = computed(move || {
+        let current = props.current.get();
+        if props.compact_children.get() && held.get() {
+            if let Some(id) = current.as_ref().and_then(|c| c.conversation.as_ref())
+                && interaction
+                    .pressed
+                    .with(|pressed| pressed.as_ref() == Some(id))
+            {
+                return path.get();
+            }
+        } else {
+            interaction.pressed.replace(None);
+        }
+        path.replace(current.clone());
+        current
+    });
+    let placement = stored(std::cell::RefCell::new(model::ChildLayout::default()));
     let rows = computed(move || {
         let fold_of = |key: &str, d: bool| fold.open(key, d);
         props.projects.with(|projects| {
             props.groups.with(|groups| {
                 props.conversations.with(|conversations| {
-                    props.current.with(|current| {
+                    layout_current.with(|current| {
                         props.projects_open.with(|open| {
                             props.conversations_target.with(|target| {
                                 let input = model::Input {
@@ -2366,8 +2615,28 @@ pub fn AgentAppSidebar(
                                     collapse_completed_children: props
                                         .collapse_completed_children
                                         .get(),
+                                    compact: None,
                                 };
-                                names.with(|n| model::rows(&input, n))
+                                names.with(|n| {
+                                    if !props.compact_children.get() {
+                                        return model::rows(&input, n);
+                                    }
+                                    placement.with(|state| {
+                                        let mut layout = state.borrow_mut();
+                                        layout.update(
+                                            &input,
+                                            held.get(),
+                                            nsh_core::time::unix_ms(),
+                                        );
+                                        model::rows(
+                                            &model::Input {
+                                                compact: Some(&layout),
+                                                ..input
+                                            },
+                                            n,
+                                        )
+                                    })
+                                })
                             })
                         })
                     })
@@ -2378,7 +2647,7 @@ pub fn AgentAppSidebar(
     // Arriving somewhere opens what holds it (agentui's effects on `arrived`).
     let arrived = stored(None::<AppCurrent>);
     effect(move || {
-        let current = props.current.get();
+        let current = layout_current.get();
         if arrived.with(|a| *a == current) {
             return;
         }
@@ -2407,6 +2676,7 @@ pub fn AgentAppSidebar(
                             project_menu: false,
                             conversation_menu: false,
                             collapse_completed_children: false,
+                            compact: None,
                         };
                         model::arrivals(&input)
                     })
@@ -2427,12 +2697,16 @@ pub fn AgentAppSidebar(
                     cx.emit(AgentAppSidebarEvent::ProjectOpenChange(id, true));
                 }
             }
-            for id in parents {
-                fold.set(format!("{id}:children"), true);
+            if !props.compact_children.get() {
+                for id in parents {
+                    fold.set(format!("{id}:children"), true);
+                }
             }
         });
     });
     let c = Cx {
+        interaction,
+        current: props.current,
         props: Data {
             href: props.href,
             projects: props.projects,
@@ -2450,6 +2724,8 @@ pub fn AgentAppSidebar(
     };
     let keys = move || rows.with(|r| r.iter().map(Row::key).collect::<Vec<_>>());
     let list = page_list(move || rows.with(Vec::len), move |at| cell(c, rows, at))
+        .test_id("sidebar-conversations")
+        .on_scroll(move |_: &ScrollEvent| interaction.pause())
         .keys(keys)
         .estimated_item_size(px(if touch() { 44.0 } else { 32.0 }))
         .flex_1()
@@ -2542,6 +2818,7 @@ pub fn AgentAppSidebar(
         }),
         search: Rc::new(move || cx.emit(AgentAppSidebarEvent::Search)),
         inset,
+        interaction: Some(interaction),
         before: Some(Rc::new(tabs)),
         content: list.into_element(),
     })
@@ -2564,6 +2841,7 @@ struct Shell {
     search: Rc<dyn Fn()>,
     /// Set to whether it is inset, for its rows' padding.
     inset: Signal<bool>,
+    interaction: Option<Interaction>,
     before: Option<Rc<dyn Fn() -> AnyElement>>,
     content: AnyElement,
 }
@@ -2601,6 +2879,7 @@ fn shell(s: Shell) -> AnyElement {
         new,
         search,
         inset,
+        interaction,
         before,
         content,
     } = s;
@@ -2742,7 +3021,7 @@ fn shell(s: Shell) -> AnyElement {
                 .pb_2()
                 .app_class(move || class(&[if inset.get() { "" } else { "px-2" }]))
                 .child(
-                    nsh_base::button()
+                    crate::press::button()
                         .accessibility_label(move || search_label.get())
                         .on_press(move || search())
                         .app_class(Some(SharedString::from(format!(
@@ -2830,6 +3109,21 @@ fn shell(s: Shell) -> AnyElement {
         .child(
             view()
                 .test_id("agent-app-sidebar-navigation")
+                .on_mouse_enter(move |_: &MouseEvent| {
+                    if let Some(input) = interaction {
+                        input.over.set(true);
+                    }
+                })
+                .on_mouse_leave(move |_: &MouseEvent| {
+                    if let Some(input) = interaction {
+                        input.over.set(false);
+                    }
+                })
+                .on_touch(move |e: &TouchEvent| {
+                    if let Some(input) = interaction {
+                        input.touch(e);
+                    }
+                })
                 .role(AccessibilityRole::Navigation)
                 .label(move || navigation.get())
                 // Under a titlebar, beside the main area: the card's start on
@@ -3213,6 +3507,7 @@ pub fn AgentAppAreaSidebar(
         new: Rc::new(move || cx.emit(AgentAppAreaSidebarEvent::NewConversation)),
         search: Rc::new(move || cx.emit(AgentAppAreaSidebarEvent::Search)),
         inset,
+        interaction: None,
         before: None,
         content: content.into_element(),
     })
@@ -3294,7 +3589,7 @@ fn area_row(
                 },
             )
             .otherwise(move || {
-                nsh_base::button()
+                crate::press::button()
                     .accessibility_label(move || Some(item.with(|i| i.label.clone())))
                     .selected(current)
                     .on_press(go)
@@ -3334,7 +3629,7 @@ pub fn AgentAppSidebarTitle(
     props: AgentAppSidebarTitleProps,
     cx: Scope<AgentAppSidebarTitleEvent>,
 ) -> impl IntoElement {
-    nsh_base::button()
+    crate::press::button()
         .test_id("agent-app-sidebar-title")
         .accessibility_label(move || props.accessibility_label.get().unwrap_or_else(|| props.title.get()))
         .on_press(move || cx.emit(AgentAppSidebarTitleEvent::Press))
@@ -3417,9 +3712,11 @@ fn count_descendants(list: &[AppConversation]) -> usize {
         .sum()
 }
 
-fn tree_urgent_status(conv: &AppConversation) -> Option<ConversationStatus> {
+fn tree_folded_status(conv: &AppConversation) -> Option<ConversationStatus> {
     fn collect(c: &AppConversation, out: &mut Vec<ConversationStatus>) {
-        if let Some(s) = c.status {
+        if !c.local_status
+            && let Some(s) = c.status
+        {
             out.push(s);
         }
         for child in &c.children {
@@ -3427,11 +3724,13 @@ fn tree_urgent_status(conv: &AppConversation) -> Option<ConversationStatus> {
         }
     }
     let mut found = Vec::new();
-    collect(conv, &mut found);
+    for child in &conv.children {
+        collect(child, &mut found);
+    }
     [
-        ConversationStatus::Error,
         ConversationStatus::Waiting,
         ConversationStatus::Running,
+        ConversationStatus::Error,
         ConversationStatus::Unread,
     ]
     .into_iter()
@@ -3444,6 +3743,15 @@ fn status_display_label(status: ConversationStatus) -> &'static str {
         ConversationStatus::Waiting => "Needs you",
         ConversationStatus::Error => "Failed",
         ConversationStatus::Unread => "Unread",
+    }
+}
+
+fn subconversation_status_display_label(status: ConversationStatus) -> &'static str {
+    match status {
+        ConversationStatus::Running => "A subconversation is running",
+        ConversationStatus::Waiting => "A subconversation needs you",
+        ConversationStatus::Error => "A subconversation failed",
+        ConversationStatus::Unread => "A subconversation has a new reply",
     }
 }
 
@@ -3466,13 +3774,23 @@ pub fn AgentAppConversationRow(
         fold.open(&key, true)
     };
     let descendants = move || props.conversation.with(|c| count_descendants(&c.children));
-    let mark = move || {
-        props.conversation.with(|c| {
-            if is_open() {
-                c.status
+    let own_status = move || props.conversation.with(|c| c.status);
+    let folded_status = move || {
+        if is_open() {
+            None
+        } else {
+            props.conversation.with(tree_folded_status)
+        }
+    };
+    let mark = move || own_status().or_else(folded_status);
+    let status_from_child = move || own_status().is_none() && folded_status().is_some();
+    let mark_label = move || -> Option<SharedString> {
+        mark().map(|st| {
+            SharedString::from(if status_from_child() {
+                subconversation_status_display_label(st)
             } else {
-                tree_urgent_status(c)
-            }
+                status_display_label(st)
+            })
         })
     };
     let active = move || {
@@ -3489,9 +3807,9 @@ pub fn AgentAppConversationRow(
         if !open && count > 0 {
             s.push_str(&format!(", {count} conversations"));
         }
-        if let Some(st) = mark() {
+        if let Some(word) = mark_label() {
             s.push_str(" · ");
-            s.push_str(status_display_label(st));
+            s.push_str(&word);
         }
         s.into()
     };
@@ -3505,7 +3823,6 @@ pub fn AgentAppConversationRow(
                     | ConversationStatus::Error
             )
         );
-        let room = if show_menu() { "pe-9" } else { "pe-2" };
         class(&[
             ROW,
             if two() {
@@ -3531,7 +3848,11 @@ pub fn AgentAppConversationRow(
             } else {
                 ""
             },
-            room,
+            if touch() && has_menu() {
+                "pe-9"
+            } else {
+                "pe-2"
+            },
         ])
     };
     let trigger_label = move || -> SharedString {
@@ -3560,7 +3881,7 @@ pub fn AgentAppConversationRow(
         cx.emit(AgentAppConversationRowEvent::Selected);
     };
     let id_for_test = untracked(|| props.conversation.with(|c| c.id.clone()));
-    let row_button = nsh_base::button()
+    let row_button = crate::press::button()
         .accessibility_label(row_label)
         .on_press(on_activate)
         .style_when(active, |s| s.shadow(crate::theme::shadow::RAISED.layers()))
@@ -3644,22 +3965,6 @@ pub fn AgentAppConversationRow(
                         .app_class(Some(SharedString::from(format!("{ROW_META} text-end"))))
                     },
                 ))
-                .child(
-                    view()
-                        .test_id(&format!("sidebar-status:{id_for_test}"))
-                        .child(when(
-                            move || mark().is_some(),
-                            move || {
-                                conversation_status_mark()
-                                    .status(mark)
-                                    .label(move || {
-                                        SharedString::from(
-                                            mark().map(status_display_label).unwrap_or(""),
-                                        )
-                                    })
-                            },
-                        )),
-                )
                 .child(when(
                     move || props.conversation.with(|c| c.mark.is_some()),
                     move || {
@@ -3674,6 +3979,7 @@ pub fn AgentAppConversationRow(
                             "2",
                         )
                         .size_4()
+                        .flex_shrink_0()
                         .accessible(true)
                         .role(AccessibilityRole::Image)
                         .label(move || {
@@ -3683,7 +3989,30 @@ pub fn AgentAppConversationRow(
                                 .unwrap_or_default()
                         })
                     },
-                )),
+                ))
+                .child(
+                    view()
+                        .test_id(&format!("sidebar-status:{id_for_test}"))
+                        .size_4()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .style_with(move |s| {
+                            if show_menu() && !touch() {
+                                s.opacity(0.0)
+                            } else {
+                                s
+                            }
+                        })
+                        .child(when(
+                            move || mark().is_some(),
+                            move || {
+                                conversation_status_mark()
+                                    .status(mark)
+                                    .label(move || mark_label().unwrap_or_default())
+                            },
+                        )),
+                ),
         );
 
     let (side, align) = if phone() {
@@ -3723,8 +4052,13 @@ pub fn AgentAppConversationRow(
                         .open(move || Some(menu_open.get()))
                         .on_open_change(move |o: &bool| menu_open.set(*o))
                         .trigger(
-                            nsh_base::button()
+                            crate::press::button()
                                 .accessibility_label(trigger_label)
+                                .tooltip(
+                                    crate::ui::tooltip::tooltip()
+                                        .disabled(move || menu_open.get() || mark_label().is_none())
+                                        .child(text(move || mark_label().unwrap_or_default())),
+                                )
                                 .expanded(move || Some(menu_open.get()))
                                 .size_6()
                                 .items_center()

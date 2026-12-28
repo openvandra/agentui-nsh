@@ -119,7 +119,7 @@ fn button_of(c: ComposerCx, collapse: bool) -> nsh_base::ButtonElement {
         let l = c.labels.get();
         if collapse { l.collapse } else { l.expand }
     };
-    nsh_base::button()
+    crate::press::button()
         .accessibility_label(move || Some(label()))
         .accessibility_description(move || {
             SharedString::from(format!("{} · {}", label(), shortcut()))

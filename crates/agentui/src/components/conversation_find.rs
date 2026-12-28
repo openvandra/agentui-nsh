@@ -350,7 +350,7 @@ pub fn ConversationFind(
                         ),
                     )
                     .child(
-                        nsh_core::element::input()
+                        crate::text_input::tracked_input()
                             .element_ref(&input)
                             .test_id("conversation-find-input")
                             .select_text_on_focus(true)

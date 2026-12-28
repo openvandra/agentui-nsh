@@ -1313,6 +1313,7 @@ fn path_field(st: St, auto_focus: impl Fn() -> bool + 'static) -> impl IntoEleme
     // The field's last text and what it meant, where they differ: keys typed
     // before the field shows what was meant go on from it.
     let own: Stored<Option<(String, SharedString)>> = stored(None);
+    crate::text_input::track_focus(move || st.field_focused.get());
     nsh_core::element::input()
         .test_id("folder-path")
         .element_ref(&st.field)
@@ -1452,7 +1453,7 @@ fn places_rail(st: St) -> impl IntoElement {
             |place: &FolderPickerPlace| place.id.clone(),
             move |place: ReadSignal<FolderPickerPlace>, _| {
                 let current = move || p.place.get() == Some(place.with(|p| p.id.clone()));
-                nsh_base::button()
+                crate::press::button()
                     .selected(current)
                     .relative()
                     .flex_row()
@@ -1510,7 +1511,7 @@ fn places_rail(st: St) -> impl IntoElement {
 const SELECT_POPUP_CLASS: &str = "min-w-36 flex-col overflow-hidden rounded-(--radius-lg) bg-popover text-popover-foreground shadow-md";
 
 /// agentui's SelectItem's classes on a phone (the crate's Select's).
-const SELECT_ITEM_CLASS: &str = "items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 min-h-11";
+const SELECT_ITEM_CLASS: &str = "cursor-pointer disabled:cursor-default items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 min-h-11";
 
 /// A phone's places, a small select (agentui's `Select` with
 /// `SelectTrigger size="sm"`, in its browser's toolbar). The place chosen
@@ -1547,6 +1548,8 @@ fn places_select(st: St) -> impl IntoElement {
         .item_class(Some(SharedString::from(SELECT_ITEM_CLASS)))
         .trigger(
             view()
+                .cursor_pointer()
+                .disabled_style(|s| s.cursor(nsh_core::Cursor::NotAllowed))
                 .flex_row()
                 .self_start()
                 .items_center()
@@ -1607,6 +1610,8 @@ fn places_select(st: St) -> impl IntoElement {
 
 /// New folder's name (agentui's `Field` of it).
 fn create_field(st: St) -> impl IntoElement {
+    let focused = signal(false);
+    crate::text_input::track_focus(move || focused.get());
     let invalid = move || st.error.with(Option::is_some);
     view()
         .flex_col()
@@ -1641,7 +1646,9 @@ fn create_field(st: St) -> impl IntoElement {
                             st.error.set(None);
                         })
                         .on_submit(move |_: &str| st.create())
+                        .on_blur(move || focused.set(false))
                         .on_focus(move || {
+                            focused.set(true);
                             // A text field keeps Escape: taken over it while it is focused.
                             on_key_with(
                                 "escape",

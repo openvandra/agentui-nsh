@@ -68,8 +68,10 @@ pub enum InputOTPEvent {
 /// agentui's `InputOTP`.
 #[component]
 pub fn InputOTP(props: InputOTPProps, cx: Scope<InputOTPEvent>) -> impl IntoElement {
+    let focused = signal(false);
+    crate::text_input::track_focus(move || focused.get());
     let labelled =
-        crate::label::control(move || props.id.get(), move || props.disabled.get(), || {});
+        crate::label::passive_control(move || props.id.get(), move || props.disabled.get());
     view()
         .relative()
         .style_with(move |s| {
@@ -81,6 +83,8 @@ pub fn InputOTP(props: InputOTPProps, cx: Scope<InputOTPEvent>) -> impl IntoElem
         })
         .child(
             nsh_base::otp_input()
+                .on_focus(move || focused.set(true))
+                .on_blur(move || focused.set(false))
                 .length(props.length)
                 .groups(props.groups)
                 .value(props.value)

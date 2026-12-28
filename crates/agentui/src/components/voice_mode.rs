@@ -289,7 +289,7 @@ pub fn VoiceModeOrb(props: VoiceModeOrbProps, cx: Scope<VoiceModeOrbEvent>) -> i
     };
     let style_vars = use_context::<VoiceModeStyleVars>();
     when(interrupts, move || {
-        nsh_base::button()
+        crate::press::button()
             .part_test_id(props.test_id)
             .on_press(move || {
                 if let Some(f) = voice_mode.on_interrupt.get() {
@@ -311,7 +311,6 @@ pub fn VoiceModeOrb(props: VoiceModeOrbProps, cx: Scope<VoiceModeOrbEvent>) -> i
             .items_center()
             .rounded_full()
             .app_class(props.class)
-            .cursor_pointer()
             .outline_none()
             .style_with(move |s| {
                 let s = if variant() == VoiceModeVariant::Full {

@@ -917,6 +917,7 @@ fn versions_strip(
                 let v = move || versions.with(|v| v.get(i).cloned().unwrap_or_default());
                 view()
                     .test_id("media-viewer-version")
+                    .cursor_pointer()
                     .element_ref(&me)
                     .role(AccessibilityRole::Radio)
                     .label(move || v().label)

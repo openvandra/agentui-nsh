@@ -180,7 +180,7 @@ fn ring(c: ComposerCx, id: &str, progress: Option<f64>) -> View {
 /// A small square button of a chip or card: retry, remove (agentui's
 /// `RowButton`).
 fn row_button(label: SharedString, icon: IconName) -> nsh_base::ButtonElement {
-    nsh_base::button()
+    crate::press::button()
         .accessibility_label(move || Some(label.clone()))
         .relative()
         .size_5()
@@ -417,8 +417,12 @@ pub fn ComposerAttachments(props: ComposerAttachmentsProps) -> impl IntoElement 
                 move || c.opens_attachments.get(),
                 move || {
                     let oid = oid.clone();
-                    nsh_base::button()
+                    crate::press::button()
                         .element_ref(&target)
+                        .style_when(
+                            move || matches!(up(), Upload::Uploading(_)),
+                            |s| s.cursor(nsh_core::Cursor::Default),
+                        )
                         .accessibility_label(move || Some(name()))
                         .accessibility_description(move || status().unwrap_or_default())
                         .absolute()
@@ -578,8 +582,12 @@ pub fn ComposerAttachments(props: ComposerAttachmentsProps) -> impl IntoElement 
                     move || c.opens_attachments.get(),
                     move || {
                         let oid = oid.clone();
-                        nsh_base::button()
+                        crate::press::button()
                             .element_ref(&target)
+                            .style_when(
+                                move || matches!(up(), Upload::Uploading(_)),
+                                |s| s.cursor(nsh_core::Cursor::Default),
+                            )
                             .accessibility_label(move || Some(name()))
                             .accessibility_description(move || status().unwrap_or_default())
                             .style_with(body_style)
@@ -628,7 +636,7 @@ pub fn ComposerAttachments(props: ComposerAttachmentsProps) -> impl IntoElement 
                     .ring_color(color::border)
                     .child(glyph_stroked(|| IconName::Cancel01, None, "2").size(px(12.0)));
                 let reach = if touch { 10.0 } else { 0.0 };
-                nsh_base::button()
+                crate::press::button()
                     .element_ref(&remove_ref)
                     .accessibility_label(move || {
                         Some(format!("{} {}", labels().remove, name()).into())
@@ -773,8 +781,12 @@ pub fn ComposerAttachments(props: ComposerAttachmentsProps) -> impl IntoElement 
                     move || c.opens_attachments.get(),
                     move || {
                         let oid = oid.clone();
-                        nsh_base::button()
+                        crate::press::button()
                             .element_ref(&target)
+                            .style_when(
+                                move || matches!(up(), Upload::Uploading(_)),
+                                |s| s.cursor(nsh_core::Cursor::Default),
+                            )
                             .flex_row()
                             .min_w_0()
                             .flex_shrink(1.0)
@@ -911,7 +923,7 @@ pub fn ComposerAttachments(props: ComposerAttachmentsProps) -> impl IntoElement 
                     .child(when(
                         move || hidden() > 0,
                         move || {
-                            nsh_base::button()
+                            crate::press::button()
                                 .accessibility_label(move || Some((labels().more)(hidden() as f64)))
                                 .expanded(Some(false))
                                 .on_layout(move |b: &Bounds<Points>| {

@@ -397,7 +397,7 @@ impl ReadingBar {
                                     })),
                             )
                             .child(
-                                nsh_base::button()
+                                crate::press::button()
                                     .expanded(|| Some(true))
                                     .hit_slop(EdgeInsets {
                                         top: px(8.0),
@@ -651,7 +651,7 @@ pub fn Clamp(props: ClampProps, cx: Scope<ClampEvent>) -> impl IntoElement {
                     .items_center()
                     .gap_2()
                     .child(
-                        nsh_base::button()
+                        crate::press::button()
                             .expanded(move || Some(open.get()))
                             .hit_slop(EdgeInsets::all(px(10.0)))
                             .on_press(move || {

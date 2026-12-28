@@ -129,6 +129,8 @@ fn step(
     });
     let disabled = computed(move || state.disabled.get() || at_end.get());
     view()
+        .cursor_pointer()
+        .disabled_style(|s| s.cursor(nsh_core::Cursor::Default))
         .role(AccessibilityRole::Link)
         .optional_label(Some(SharedString::from(label)))
         .disabled(move || disabled.get())
@@ -177,6 +179,8 @@ fn place(
         });
     });
     let page = view()
+        .cursor_pointer()
+        .disabled_style(|s| s.cursor(nsh_core::Cursor::Default))
         .role(AccessibilityRole::Link)
         .disabled(state.disabled)
         .accessibility_state(move || {

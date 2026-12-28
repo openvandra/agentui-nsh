@@ -68,7 +68,7 @@ use nsh_core::{
 };
 
 use crate::func::Func;
-use crate::scroll::page_scroll;
+use crate::scroll::{page_scroll, scroll};
 use crate::style::PartTestId;
 use crate::theme::{color, number};
 use crate::ui::button::{ButtonSize, ButtonVariant};
@@ -78,13 +78,18 @@ use crate::ui::text::{TextSize, TextTone, TextWeight, plain_text};
 /// agentui's `@max-md/agent-request`: a card narrower than 28rem.
 const NARROW: f32 = 448.0;
 
+/// Minimum height reserved for the scrolling body before switching the whole
+/// card into a single scroll container.
+const MIN_PINNED_BODY: f32 = 88.0;
+
 /// What a request tells its parts: whether it is decided (its footer and
-/// errors go, its review is read only), whether it is narrow, and
-/// whether it has an icon (a footer reaches
+/// errors go, its review is read only), whether it is folded or hidden,
+/// whether it is narrow, and whether it has an icon (a footer reaches
 /// the card's edges past its column).
 #[derive(Clone, Copy)]
 struct RequestState {
     decided: Memo<bool>,
+    suspended: Memo<bool>,
     narrow: Signal<bool>,
     icon: Memo<bool>,
     /// The first question made in it, which has no space over it
@@ -95,6 +100,12 @@ struct RequestState {
 
 fn request_state() -> Option<RequestState> {
     use_context::<RequestState>()
+}
+
+/// Whether an enclosing [`AgentRequest`] is folded or hidden so nested
+/// controls should pause their keyboard shortcuts.
+pub(crate) fn request_suspended() -> bool {
+    request_state().is_some_and(|s| s.suspended.get())
 }
 
 /// Whether a Questionnaire is inside an AgentRequest: agentui's
@@ -206,6 +217,9 @@ pub struct AgentRequestProps {
     pub actions: Prop<Vec<AgentRequestAction>>,
     /// First in the footer: an AgentRequestStatus ("Asked 4s ago").
     pub status: Prop<Option<Slot>>,
+    /// Custom footer pinned below the card's scrolling body (for example a
+    /// Questionnaire's progress and navigation); hidden once decided or folded.
+    pub footer: Prop<Option<Slot>>,
     /// Once the reader has answered: the card is a row.
     pub decision: Prop<Option<AgentRequestDecision>>,
     /// While the card is in the composer's place: a still row in the
@@ -232,8 +246,8 @@ pub struct AgentRequestProps {
     /// What it is about: an AgentRequestContent, a Questionnaire, an
     /// AgentRequestReview.
     pub children: Prop<Children>,
-    /// Its test id: the card; its parts `:header`, `:footer`,
-    /// `:collapse`, `:decision`.
+    /// Its test id: the card; its parts `:header`, `:footer`, `:scroll`,
+    /// `:card-scroll`, `:collapse`, `:decision`.
     #[prop(rename = "testID")]
     pub test_id: Prop<Option<SharedString>>,
 }
@@ -421,22 +435,73 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
     let decided = computed(move || props.decision.with(Option::is_some));
     let waiting = computed(move || !decided.get() && props.waiting.with(Option::is_some));
     let actions_len = computed(move || props.actions.with(Vec::len));
+    let has_custom_footer = computed(move || props.footer.with(Option::is_some));
     // Its title and a choice or two alone: one row, the choices at its end.
     let inline = computed(move || {
         props.children.with(Children::is_empty)
             && props.description.with(Option::is_none)
             && props.header.with(Option::is_none)
+            && !has_custom_footer.get()
             && (1..=2).contains(&actions_len.get())
     });
+    let has_actions_footer =
+        computed(move || !decided.get() && !inline.get() && actions_len.get() > 0);
+    let has_custom_footer_shown =
+        computed(move || !decided.get() && !inline.get() && has_custom_footer.get());
+    let has_footer = computed(move || has_actions_footer.get() || has_custom_footer_shown.get());
     let can_fold = computed(move || !decided.get() && props.collapsible.get() && !inline.get());
     let collapsed = computed(move || {
         can_fold.get() && props.collapsed.get().unwrap_or_else(|| own_collapsed.get())
     });
     let has_header = computed(move || props.header.with(Option::is_some));
     let has_icon = computed(move || props.icon.with(Option::is_some));
+    let card_hidden = computed(move || waiting.get() || (decided.get() && !open.get()));
+    let suspended = computed(move || collapsed.get() || card_hidden.get());
     let narrow = signal(false);
+    let outer_scroll = element_ref();
+    let body_scroll = element_ref();
+    let outer_scroll_y = signal(0.0_f64);
+    let body_scroll_y = signal(0.0_f64);
+    let outer_vp_h = signal(0.0_f32);
+    let header_h = signal(0.0_f32);
+    let body_content_h = signal(0.0_f32);
+    let footer_h = signal(0.0_f32);
+    let natural_h = computed(move || {
+        header_h.get()
+            + body_content_h.get()
+            + if has_footer.get() {
+                footer_h.get()
+            } else {
+                0.0
+            }
+    });
+    // Pin header and footer while the card's own allocated height leaves room
+    // for a readable body; otherwise scroll the whole card together.
+    let whole_scroll = computed(move || {
+        if collapsed.get() || inline.get() {
+            return false;
+        }
+        let vp = outer_vp_h.get();
+        let nat = natural_h.get();
+        if vp <= 0.0 || nat <= vp + 0.5 {
+            return false;
+        }
+        let body = body_content_h.get();
+        let foot = if has_footer.get() {
+            footer_h.get()
+        } else {
+            0.0
+        };
+        let room = vp - header_h.get() - foot;
+        if body <= 0.5 {
+            room < -0.5
+        } else {
+            room < body.min(MIN_PINNED_BODY)
+        }
+    });
     let state = RequestState {
         decided,
+        suspended,
         narrow,
         icon: has_icon,
         first_question: stored(None),
@@ -444,6 +509,19 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
     };
     provide_context(state);
     provide_context(RequestQuestionnaireLayout(true));
+    crate::ui::questionnaire::bind_suspended(suspended);
+    if use_context::<crate::components::clamp::ClampScroll>().is_none() {
+        provide_context(crate::components::clamp::ClampScroll {
+            viewport: body_scroll,
+            offset: computed(move || {
+                if whole_scroll.get() {
+                    outer_scroll_y.get()
+                } else {
+                    body_scroll_y.get()
+                }
+            }),
+        });
+    }
     let set_collapsed = move |next: bool| {
         if collapsed.get_untracked() == next {
             return;
@@ -464,10 +542,9 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
             root.animate_layout(LayoutTransition::spring(Spring::new(180.0)));
         }
     });
-    let card_hidden = move || waiting.get() || (decided.get() && !open.get());
 
     let toggle = move || {
-        nsh_base::button()
+        crate::press::button()
             .part_test_id(suffixed(props.test_id, "collapse"))
             .accessibility_label(move || {
                 let l = props.labels.get();
@@ -536,104 +613,173 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
         )
     };
 
-    let footer = move || {
+    let footer =
+        move || {
+            view()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .on_layout(move |b: &Bounds<Points>| {
+                    let h = b.size.height.0;
+                    if (footer_h.get_untracked() - h).abs() > 0.25 {
+                        footer_h.set(h);
+                    }
+                })
+                .style_with(move |s| {
+                    if collapsed.get() {
+                        s.hidden()
+                    } else if narrow.get() {
+                        s.pt_4()
+                    } else {
+                        s.pt_3()
+                    }
+                })
+                .child(
+                    view()
+                        .part_test_id(suffixed(props.test_id, "footer"))
+                        .w_full()
+                        .min_w_0()
+                        .flex_shrink_0()
+                        .style_with(move |s| {
+                            if narrow.get() {
+                                // Part of the card, not a band under it.
+                                s.flex_col_reverse().items_stretch().gap_2().px_4().pb_3()
+                            } else {
+                                let s = s
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .border_t(px(1.0))
+                                    .border_color(color::border())
+                                    .bg(color::muted().opacity(0.5))
+                                    .dark(|s| s.bg(color::background()))
+                                    .px_4()
+                                    .py_2();
+                                if touch() { s.pb_3() } else { s }
+                            }
+                        })
+                        .child(
+                            // The status: first, its room pushing the choices to the
+                            // end; narrow, a line of its own under them.
+                            view()
+                                .min_w_0()
+                                .style_with(move |s| {
+                                    if narrow.get() {
+                                        s.items_center()
+                                    } else {
+                                        s.flex_1().items_start()
+                                    }
+                                })
+                                .child(props.status.place(|e| e)),
+                        )
+                        .child(
+                            when(
+                                move || narrow.get(),
+                                move || {
+                                    let last = move || actions_len.get().saturating_sub(1);
+                                    view()
+                                        .gap_2()
+                                        .child(each(
+                                            move || vec![last()],
+                                            |i| *i,
+                                            move |i, _| {
+                                                action_button(
+                                                    props.actions,
+                                                    i.get_untracked(),
+                                                    ActionPlace::Primary,
+                                                    emit_action,
+                                                )
+                                            },
+                                        ))
+                                        .child(
+                                            when(
+                                                move || last() > 3,
+                                                move || {
+                                                    // Stack more than three secondary actions
+                                                    // vertically so narrow cards never clip horizontally.
+                                                    view().flex_col().gap_2().child(each(
+                                                        move || (0..last()).collect::<Vec<_>>(),
+                                                        |i| *i,
+                                                        move |i, _| {
+                                                            action_button(
+                                                                props.actions,
+                                                                i.get_untracked(),
+                                                                ActionPlace::Primary,
+                                                                emit_action,
+                                                            )
+                                                        },
+                                                    ))
+                                                },
+                                            )
+                                            .otherwise(move || {
+                                                view().flex_row().gap_2().child(each(
+                                                    move || (0..last()).collect::<Vec<_>>(),
+                                                    |i| *i,
+                                                    move |i, _| {
+                                                        action_button(
+                                                            props.actions,
+                                                            i.get_untracked(),
+                                                            ActionPlace::Secondary,
+                                                            emit_action,
+                                                        )
+                                                    },
+                                                ))
+                                            }),
+                                        )
+                                },
+                            )
+                            .otherwise(move || {
+                                view()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(each(
+                                        move || (0..actions_len.get()).collect::<Vec<_>>(),
+                                        |i| *i,
+                                        move |i, _| {
+                                            action_button(
+                                                props.actions,
+                                                i.get_untracked(),
+                                                ActionPlace::Row,
+                                                emit_action,
+                                            )
+                                        },
+                                    ))
+                            }),
+                        ),
+                )
+        };
+
+    let custom_footer = move || {
         view()
-            .part_test_id(suffixed(props.test_id, "footer"))
-            .mx(px(-16.0))
-            .mb(px(-12.0))
+            .w_full()
             .min_w_0()
+            .flex_shrink_0()
+            .on_layout(move |b: &Bounds<Points>| {
+                let h = b.size.height.0;
+                if (footer_h.get_untracked() - h).abs() > 0.25 {
+                    footer_h.set(h);
+                }
+            })
             .style_with(move |s| {
-                if narrow.get() {
-                    // Part of the card, not a band under it.
-                    s.mt_4()
-                        .flex_col_reverse()
-                        .items_stretch()
-                        .gap_2()
-                        .px_4()
-                        .pb_3()
+                if collapsed.get() {
+                    s.hidden()
                 } else {
-                    let s = s
-                        .mt_3()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .border_t(px(1.0))
-                        .border_color(color::border())
-                        .bg(color::muted().opacity(0.5))
-                        .dark(|s| s.bg(color::background()))
-                        .px_4()
-                        .py_2();
-                    if touch() { s.pb_3() } else { s }
+                    s.pt_4()
                 }
             })
             .child(
-                // The status: first, its room pushing the choices to the
-                // end; narrow, a line of its own under them.
                 view()
+                    .part_test_id(suffixed(props.test_id, "footer"))
+                    .w_full()
                     .min_w_0()
-                    .style_with(move |s| {
-                        if narrow.get() {
-                            s.items_center()
-                        } else {
-                            s.flex_1().items_start()
-                        }
-                    })
-                    .child(props.status.place(|e| e)),
-            )
-            .child(
-                when(
-                    move || narrow.get(),
-                    move || {
-                        let last = move || actions_len.get().saturating_sub(1);
-                        view()
-                            .gap_2()
-                            .child(each(
-                                move || vec![last()],
-                                |i| *i,
-                                move |i, _| {
-                                    action_button(
-                                        props.actions,
-                                        i.get_untracked(),
-                                        ActionPlace::Primary,
-                                        emit_action,
-                                    )
-                                },
-                            ))
-                            .child(view().flex_row().gap_2().child(each(
-                                move || (0..last()).collect::<Vec<_>>(),
-                                |i| *i,
-                                move |i, _| {
-                                    action_button(
-                                        props.actions,
-                                        i.get_untracked(),
-                                        ActionPlace::Secondary,
-                                        emit_action,
-                                    )
-                                },
-                            )))
-                    },
-                )
-                .otherwise(move || {
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_end()
-                        .gap_2()
-                        .child(each(
-                            move || (0..actions_len.get()).collect::<Vec<_>>(),
-                            |i| *i,
-                            move |i, _| {
-                                action_button(
-                                    props.actions,
-                                    i.get_untracked(),
-                                    ActionPlace::Row,
-                                    emit_action,
-                                )
-                            },
-                        ))
-                }),
+                    .flex_shrink_0()
+                    .px_4()
+                    .pb_3()
+                    .child(props.footer.place(|e| e)),
             )
     };
 
@@ -643,6 +789,7 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
             .part_test_id(suffixed(props.test_id, "header"))
             .element_ref(&title_ref)
             .flex_row()
+            .flex_shrink_0()
             .items_start()
             .gap_2()
             .min_w_0()
@@ -655,6 +802,7 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
             })
             .optional_label(move || collapsed.get().then(|| props.title.get()))
             .focusable(move || collapsed.get())
+            .style_when(move || collapsed.get(), |s| s.cursor_pointer())
             .on_press(move || {
                 // Folded, its title opens it too, not the chevron alone.
                 if collapsed.get_untracked() {
@@ -683,6 +831,51 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
             )
     };
 
+    let header_wrap = view()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .on_layout(move |b: &Bounds<Points>| {
+            let h = b.size.height.0;
+            if (header_h.get_untracked() - h).abs() > 0.25 {
+                header_h.set(h);
+            }
+        })
+        .style_with(move |s| {
+            if has_header.get() {
+                if collapsed.get() { s } else { s.pb(px(2.0)) }
+            } else if collapsed.get() {
+                s.px_4().pt_3().pb_3()
+            } else {
+                s.px_4().pt_3()
+            }
+        })
+        .child(when(
+            move || has_header.get(),
+            move || {
+                // A bar across the card's top: agentui's AgentRequestHeader.
+                view()
+                    .part_test_id(suffixed(props.test_id, "header"))
+                    .h_10()
+                    .w_full()
+                    .min_w_0()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .items_center()
+                    .px_4()
+                    .style_with(move |s| {
+                        let s = if can_fold.get() { s.pr_9() } else { s };
+                        if collapsed.get() {
+                            s
+                        } else {
+                            s.border_b(px(1.0)).border_color(color::border())
+                        }
+                    })
+                    .child(props.header.place(|e| e.flex_1().min_w_0()))
+            },
+        ))
+        .child(title_row());
+
     let card = view()
         .role(AccessibilityRole::Group)
         .part_test_id(props.test_id)
@@ -709,136 +902,176 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
             if inline.get() {
                 // One row, 44pt: the choices at its end, no band.
                 s.flex_row().items_center().gap_2().px_4().py_2()
-            } else if collapsed.get() && has_header.get() {
-                s.px_4().pt_3()
             } else {
-                s.px_4().pt_3().pb_3()
+                s.flex_shrink(1.0).min_h_0()
             }
         })
         .child(when(
-            move || has_header.get(),
+            move || inline.get(),
             move || {
-                // A bar across the card's top: agentui's AgentRequestHeader.
                 view()
-                    .part_test_id(suffixed(props.test_id, "header"))
-                    .mx(px(-16.0))
-                    .mt(px(-12.0))
-                    .h_10()
-                    .min_w_0()
                     .flex_row()
                     .items_center()
-                    .px_4()
-                    .style_with(move |s| {
-                        let s = if can_fold.get() { s.pr_9() } else { s };
-                        if collapsed.get() {
-                            s
-                        } else {
-                            s.mb(px(2.0))
-                                .border_b(px(1.0))
-                                .border_color(color::border())
-                        }
-                    })
-                    .child(props.header.place(|e| e.flex_1().min_w_0()))
-            },
-        ))
-        .child(
-            when(
-                move || inline.get(),
-                move || {
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .flex_1()
-                        .min_w_0()
-                        .child(icon())
-                        .child(
-                            // One row by design ("a choice or two alone:
-                            // one row, 44pt"): a title too long for it ends
-                            // in an ellipsis rather than wrap.
-                            text(move || props.title.get())
-                                .min_w_0()
-                                .flex_1()
-                                .number_of_lines(1)
-                                .font_weight(FontWeight::MEDIUM)
-                                .style_with(|s| {
-                                    s.text_color(color::foreground())
-                                        .line_height(LineHeight::Points(px(24.0)))
-                                }),
-                        )
-                        .child(when(
-                            move || !decided.get(),
-                            move || {
-                                view()
-                                    .flex_row()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(each(
-                                        move || (0..actions_len.get()).collect::<Vec<_>>(),
-                                        |i| *i,
-                                        move |i, _| {
-                                            action_button(
-                                                props.actions,
-                                                i.get_untracked(),
-                                                ActionPlace::Inline,
-                                                emit_action,
-                                            )
-                                        },
-                                    ))
-                            },
-                        ))
-                },
-            )
-            .otherwise(title_row),
-        )
-        .child(when(
-            move || props.description.with(Option::is_some) && !inline.get(),
-            move || {
-                text(move || props.description.get().unwrap_or_default())
+                    .gap_2()
+                    .flex_1()
                     .min_w_0()
-                    .style_with(move |s| {
-                        let s = s.text_color(color::muted_foreground());
-                        let s = if small_window() {
-                            sized(s, TextSize::Sm)
-                        } else {
-                            sized(s, TextSize::Sm2)
-                        };
-                        let s = if has_icon.get() { s.ml_6() } else { s };
-                        if collapsed.get() { s.hidden() } else { s }
-                    })
+                    .child(icon())
+                    .child(
+                        // One row by design ("a choice or two alone:
+                        // one row, 44pt"): a title too long for it ends
+                        // in an ellipsis rather than wrap.
+                        text(move || props.title.get())
+                            .min_w_0()
+                            .flex_1()
+                            .number_of_lines(1)
+                            .font_weight(FontWeight::MEDIUM)
+                            .style_with(|s| {
+                                s.text_color(color::foreground())
+                                    .line_height(LineHeight::Points(px(24.0)))
+                            }),
+                    )
+                    .child(when(
+                        move || !decided.get(),
+                        move || {
+                            view()
+                                .flex_row()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .child(each(
+                                    move || (0..actions_len.get()).collect::<Vec<_>>(),
+                                    |i| *i,
+                                    move |i, _| {
+                                        action_button(
+                                            props.actions,
+                                            i.get_untracked(),
+                                            ActionPlace::Inline,
+                                            emit_action,
+                                        )
+                                    },
+                                ))
+                        },
+                    ))
             },
         ))
         .child(
-            view()
+            scroll()
+                .element_ref(&outer_scroll)
+                .part_test_id(suffixed(props.test_id, "card-scroll"))
+                .w_full()
                 .min_w_0()
-                .mt_2()
+                .min_h_0()
+                .flex_shrink(1.0)
+                .on_layout(move |b: &Bounds<Points>| {
+                    let h = b.size.height.0;
+                    if (outer_vp_h.get_untracked() - h).abs() > 0.25 {
+                        outer_vp_h.set(h);
+                    }
+                })
+                .on_scroll(move |e: &ScrollEvent| outer_scroll_y.set(f64::from(e.offset.y.0)))
                 .style_with(move |s| {
-                    let s = if has_icon.get() { s.ml_6() } else { s };
-                    if collapsed.get() || inline.get() {
+                    if inline.get() {
                         s.hidden()
+                    } else if !collapsed.get() && !whole_scroll.get() {
+                        // Report full natural demand so growing the container
+                        // expands the card instead of latching at the old cap.
+                        let nat = natural_h.get();
+                        if nat > 0.0 { s.h(px(nat)) } else { s }
                     } else {
                         s
                     }
                 })
-                .child(props.children),
-        )
-        .child(when(
-            move || !decided.get() && !inline.get() && actions_len.get() > 0,
-            move || {
-                view()
-                    .style_with(move |s| if collapsed.get() { s.hidden() } else { s })
-                    .child(footer())
-            },
-        ))
-        // Mounted last and above siblings so native hit-testing reaches the
-        // floating fold button instead of the header or title row underneath.
-        .child(when(can_fold, toggle));
+                .child(
+                    view()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .style_with(move |s| {
+                            if !collapsed.get() && !whole_scroll.get() {
+                                let vp = outer_vp_h.get();
+                                if vp > 0.0 { s.max_h(px(vp)) } else { s }
+                            } else {
+                                s.flex_shrink_0()
+                            }
+                        })
+                        .child(header_wrap)
+                        .child(
+                            scroll()
+                                .element_ref(&body_scroll)
+                                .part_test_id(suffixed(props.test_id, "scroll"))
+                                .w_full()
+                                .min_w_0()
+                                .on_scroll(move |e: &ScrollEvent| {
+                                    body_scroll_y.set(f64::from(e.offset.y.0))
+                                })
+                                .style_with(move |s| {
+                                    if collapsed.get() {
+                                        s.hidden()
+                                    } else if whole_scroll.get() {
+                                        s.flex_shrink_0()
+                                    } else {
+                                        s.flex_shrink(1.0).min_h_0()
+                                    }
+                                })
+                                .child(
+                                    view()
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex_shrink_0()
+                                        .px_4()
+                                        .on_layout(move |b: &Bounds<Points>| {
+                                            let h = b.size.height.0;
+                                            if (body_content_h.get_untracked() - h).abs() > 0.25 {
+                                                body_content_h.set(h);
+                                            }
+                                        })
+                                        .style_with(
+                                            move |s| {
+                                                if has_footer.get() { s } else { s.pb_3() }
+                                            },
+                                        )
+                                        .child(when(
+                                            move || props.description.with(Option::is_some),
+                                            move || {
+                                                text(move || {
+                                                    props.description.get().unwrap_or_default()
+                                                })
+                                                .min_w_0()
+                                                .style_with(move |s| {
+                                                    let s = s.text_color(color::muted_foreground());
+                                                    let s = if small_window() {
+                                                        sized(s, TextSize::Sm)
+                                                    } else {
+                                                        sized(s, TextSize::Sm2)
+                                                    };
+                                                    if has_icon.get() { s.ml_6() } else { s }
+                                                })
+                                            },
+                                        ))
+                                        .child(
+                                            view()
+                                                .min_w_0()
+                                                .mt_2()
+                                                .style_with(move |s| {
+                                                    if has_icon.get() { s.ml_6() } else { s }
+                                                })
+                                                .child(props.children),
+                                        ),
+                                ),
+                        )
+                        .child(when(move || has_actions_footer.get(), footer))
+                        .child(when(move || has_custom_footer_shown.get(), custom_footer))
+                        // Mounted last and above siblings so native hit-testing reaches the
+                        // floating fold button instead of the header or title row underneath.
+                        .child(when(can_fold, toggle)),
+                ),
+        );
 
     let decision_row = move || {
         let summary = move || props.decision.get().unwrap_or_default();
-        nsh_base::button()
+        crate::press::button()
             .part_test_id(suffixed(props.test_id, "decision"))
+            .flex_shrink_0()
             .accessibility_label(move || {
                 let d = summary();
                 Some(match d.meta {
@@ -873,24 +1106,31 @@ pub fn AgentRequest(props: AgentRequestProps, cx: Scope<AgentRequestEvent>) -> i
     view()
         .element_ref(&root)
         .min_w_0()
+        .min_h_0()
+        .flex_shrink(1.0)
         .w_full()
         .child(when(
             move || waiting.get(),
             move || {
-                view().style_with(row_style).child(request_row(
-                    move || props.waiting.get().unwrap_or_default(),
-                    props.icon,
-                    None,
-                ))
+                view()
+                    .flex_shrink_0()
+                    .style_with(row_style)
+                    .child(request_row(
+                        move || props.waiting.get().unwrap_or_default(),
+                        props.icon,
+                        None,
+                    ))
             },
         ))
         .child(when(move || decided.get(), decision_row))
         .child(
             view()
                 .min_w_0()
+                .min_h_0()
+                .flex_shrink(1.0)
                 .style_with(move |s| {
                     let s = if decided.get() { s.pt_1().pb_2() } else { s };
-                    if card_hidden() { s.hidden() } else { s }
+                    if card_hidden.get() { s.hidden() } else { s }
                 })
                 .child(card),
         )
@@ -1628,6 +1868,10 @@ pub fn AgentRequestReview(
                     })
                 })
                 // agentui roving tabindex: only the active row is a Tab stop.
+                .style_when(
+                    move || choosing.get() && !read_only.get() && !disabled.get(),
+                    |s| s.cursor_pointer(),
+                )
                 .focusable(move || choosing.get() && at() == index.get())
                 .on_focus(move |_: &()| {
                     if choosing.get_untracked() {
@@ -1777,6 +2021,14 @@ pub fn AgentRequestReview(
                                     checked: Some(all.get()),
                                     ..AccessibilityState::default()
                                 })
+                                .style_when(
+                                    move || {
+                                        props
+                                            .items
+                                            .with(|items| items.iter().any(|item| !item.disabled()))
+                                    },
+                                    |s| s.cursor_pointer(),
+                                )
                                 .on_press(move |_: &PressEvent| toggle_all())
                                 .mx(px(-4.0))
                                 .px_1()

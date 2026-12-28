@@ -108,7 +108,7 @@ pub fn Toggle(props: ToggleProps, cx: Scope<ToggleEvent>) -> impl IntoElement {
     let pressed_own = signal(untracked(|| props.default_pressed.get()));
     crate::ink::provide_size(16.0);
     let edges = use_context::<super::toggle_group::ToggleEdges>();
-    nsh_base::toggle()
+    crate::press::control(nsh_base::toggle())
         .pressed(move || props.pressed.get().unwrap_or_else(|| pressed_own.get()))
         .on_change(move |v: &bool| {
             pressed_own.set(*v);

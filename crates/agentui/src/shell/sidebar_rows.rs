@@ -26,6 +26,15 @@ pub const PRESSING: [ConversationStatus; 4] = [
     ConversationStatus::Unread,
 ];
 
+/// Rollup priority for collapsed subconversations:
+/// waiting > running > unviewed error > unread.
+pub const SUBCONVERSATION_PRESSING: [ConversationStatus; 4] = [
+    ConversationStatus::Waiting,
+    ConversationStatus::Running,
+    ConversationStatus::Error,
+    ConversationStatus::Unread,
+];
+
 /// A section's heading of the flat sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
@@ -133,8 +142,11 @@ pub struct Line {
     pub time: Option<SharedString>,
     /// The app's mark before its time: an icon and its name.
     pub mark: Option<(IconName, SharedString)>,
-    /// Its status, or folded the most pressing of those it hides too.
+    /// Its own status (never overwritten by collapsed descendants).
     pub status: Option<ConversationStatus>,
+    /// Rolled-up status from collapsed subconversations
+    /// (`waiting > running > unviewed error > unread`), skipping `local_status`.
+    pub folded_status: Option<ConversationStatus>,
     /// How deep: 0 at the top.
     pub depth: u8,
     /// Its elbow, under another.
@@ -149,7 +161,11 @@ pub struct Line {
     pub active: bool,
     /// It has conversations of its own.
     pub parent: bool,
-    /// Its own shown.
+    /// Direct children behind the inline disclosure, if using compact mode.
+    pub more: Option<u32>,
+    /// Draw a stem only when at least one child follows.
+    pub stem: bool,
+    /// All its own shown.
     pub open: bool,
     /// How many are under it, at any depth.
     pub descendants: u32,
@@ -280,7 +296,11 @@ pub struct Input<'a> {
     /// The app gives conversations a menu.
     pub conversation_menu: bool,
     /// Collapse completed, non-pending child conversations under a toggle row.
+    /// Ignored when `compact` is `Some(_)`.
     pub collapse_completed_children: bool,
+    /// When present, keep active and recent children beside the parent.
+    /// Takes precedence over `collapse_completed_children`.
+    pub compact: Option<&'a ChildLayout>,
 }
 
 /// Projects' names by id (agentui's `projectNames`, one O(n) pass): of
@@ -319,11 +339,11 @@ pub fn holds(conversations: &[AppConversation], id: Option<&str>) -> bool {
         .any(|c| c.id == id || holds(&c.children, Some(id)))
 }
 
-/// Whether a conversation in a list, or one under it, has a status.
+/// Whether a conversation in a list, or one under it, has a status that rolls up.
 fn showing(conversations: &[AppConversation], status: ConversationStatus) -> bool {
     conversations
         .iter()
-        .any(|c| c.status == Some(status) || showing(&c.children, status))
+        .any(|c| (!c.local_status && c.status == Some(status)) || showing(&c.children, status))
 }
 
 /// How many conversations are under one, at any depth.
@@ -591,10 +611,171 @@ fn lines_of<'a>(
     nested: bool,
     out: &mut Vec<Row>,
 ) {
-    let all: Vec<&AppConversation> = list.collect();
+    let mut all: Vec<&AppConversation> = list.collect();
+    if let Some(layout) = input.compact {
+        layout.order(&mut all);
+    }
     let timed = all.iter().any(|c| c.time.is_some());
     for c in all.iter().take(take(input.shown, all.len())) {
         line(input, c, 0, None, 0, nested, timed, out);
+    }
+}
+
+/// Sidebar interaction pins placement, never the live row content.
+/// No second conversation tree is retained.
+#[derive(Default)]
+pub struct ChildLayout {
+    now: f64,
+    pinned: HashMap<SharedString, Placement>,
+}
+
+struct Placement {
+    index: usize,
+    attention: bool,
+    stopped: f64,
+    expanded: bool,
+}
+
+impl ChildLayout {
+    /// Take a new placement snapshot on entry, a disclosure or a catalog
+    /// change. When the pointer leaves, use the live order and time again.
+    pub fn update(&mut self, input: &Input<'_>, held: bool, now: f64) {
+        if !held {
+            self.pinned.clear();
+            self.now = now;
+            return;
+        }
+        if self.pinned.is_empty() && self.now == 0.0 {
+            self.now = now;
+        }
+        // Compare membership before refreshing fold rules. An insertion may
+        // update the counts, but must not flush pending sibling moves.
+        let mut all = input.loose();
+        for project in input.all_projects() {
+            all.extend(&project.conversations);
+        }
+        let mut i = 0;
+        while i < all.len() {
+            let c = all[i];
+            all.extend(&c.children);
+            i += 1;
+        }
+        let expanded = |c: &AppConversation| {
+            !c.children.is_empty() && (input.fold)(&format!("{}:more", c.id), false)
+        };
+        if all.len() == self.pinned.len()
+            && all.iter().all(|c| {
+                self.pinned
+                    .get(&c.id)
+                    .is_some_and(|p| p.expanded == expanded(c))
+            })
+        {
+            return;
+        }
+        let mut next = HashMap::with_capacity(all.len());
+        if !self.pinned.is_empty() {
+            self.now = now;
+        }
+        let mut pin = |mut list: Vec<&AppConversation>| {
+            self.order(&mut list);
+            for (index, c) in list.into_iter().enumerate() {
+                next.insert(
+                    c.id.clone(),
+                    Placement {
+                        index,
+                        attention: c.keep_visible
+                            || (c.status.is_some() && !c.local_status)
+                            || Some(c.id.as_str()) == input.current_conversation()
+                            || holds(&c.children, input.current_conversation()),
+                        stopped: c.stopped_ms,
+                        expanded: expanded(c),
+                    },
+                );
+            }
+        };
+        pin(input.loose());
+        for project in input.all_projects() {
+            pin(project.conversations.iter().collect());
+        }
+        for parent in all {
+            if !parent.children.is_empty() {
+                pin(parent.children.iter().collect());
+            }
+        }
+        self.pinned = next;
+    }
+
+    fn order(&self, list: &mut [&AppConversation]) {
+        if self.pinned.is_empty() || list.len() < 2 {
+            return;
+        }
+        // New rows occupy their live slots. Only permute the survivors.
+        let rank = |c: &AppConversation| self.pinned.get(&c.id).map(|p| p.index);
+        if list.iter().filter_map(|c| rank(c)).is_sorted() {
+            return;
+        }
+        let mut prior: Vec<_> = list.iter().copied().filter(|c| rank(c).is_some()).collect();
+        prior.sort_by_key(|c| rank(c));
+        let slots = list.iter_mut().filter(|c| rank(c).is_some());
+        for (slot, old) in slots.zip(prior) {
+            *slot = old;
+        }
+    }
+
+    fn select(
+        &self,
+        children: &mut Vec<&AppConversation>,
+        current: Option<&str>,
+        expanded: bool,
+        folded_status: &mut Option<ConversationStatus>,
+    ) -> u32 {
+        if children.len() < 2 {
+            return 0;
+        }
+        self.order(children);
+        // Never spend one of the three places on a mandatory row. A deep
+        // selection needs its ancestor path, other deep activity gets a mark.
+        let mut visible = Vec::with_capacity(children.len());
+        let mut recent = Vec::with_capacity(4);
+        for (i, child) in children.iter().enumerate() {
+            let (attention, stopped) = self.pinned.get(&child.id).map_or(
+                (
+                    child.keep_visible || (child.status.is_some() && !child.local_status),
+                    child.stopped_ms,
+                ),
+                |p| (p.attention, p.stopped),
+            );
+            let keep =
+                attention || current == Some(child.id.as_str()) || holds(&child.children, current);
+            visible.push(keep);
+            if !keep && stopped > 0.0 && (0.0..86_400_000.0).contains(&(self.now - stopped)) {
+                let at = recent.partition_point(|&(_, t)| t >= stopped);
+                recent.insert(at, (i, stopped));
+                recent.truncate(3);
+            }
+        }
+        for (i, _) in recent {
+            visible[i] = true;
+        }
+        let count = visible.iter().filter(|&&v| !v).count();
+        if count < 2 {
+            return 0;
+        }
+        if !expanded {
+            let mut flags = visible.into_iter();
+            children.retain(|child| {
+                let keep = flags.next().unwrap();
+                if !keep {
+                    *folded_status = SUBCONVERSATION_PRESSING.into_iter().find(|s| {
+                        *folded_status == Some(*s)
+                            || (!child.local_status && child.status == Some(*s))
+                            || showing(&child.children, *s)
+                    });
+                }
+                keep
+            });
+        }
+        count as u32
     }
 }
 
@@ -621,16 +802,26 @@ fn line(
     out: &mut Vec<Row>,
 ) {
     let parent = !c.children.is_empty();
-    let open = !parent || (input.fold)(&format!("{}:children", c.id), true);
-    let below = if parent { descendants(c) } else { 0 };
-    // Folded, its mark the most pressing of its own and those it hides.
-    let status = if parent && !open {
-        PRESSING
-            .into_iter()
-            .find(|s| c.status == Some(*s) || showing(&c.children, *s))
-            .or(c.status)
+    let mut children: Vec<_> = c.children.iter().collect();
+    let mut folded_status = None;
+    let (more, open, below) = if let Some(layout) = input.compact {
+        let open = parent && (input.fold)(&format!("{}:more", c.id), false);
+        let count = layout.select(
+            &mut children,
+            input.current_conversation(),
+            open,
+            &mut folded_status,
+        );
+        (Some(count), open || count == 0, 0)
     } else {
-        c.status
+        let open = !parent || (input.fold)(&format!("{}:children", c.id), true);
+        if !open {
+            folded_status = SUBCONVERSATION_PRESSING
+                .into_iter()
+                .find(|s| showing(&c.children, *s));
+            children.clear();
+        }
+        (None, open, descendants(c))
     };
     out.push(Row::Line(Line {
         id: c.id.clone(),
@@ -640,7 +831,8 @@ fn line(
         detail: c.detail.clone(),
         time: c.time.clone(),
         mark: c.mark.as_ref().map(|m| (m.icon, m.label.clone())),
-        status,
+        status: c.status,
+        folded_status,
         depth,
         branch,
         rails,
@@ -649,23 +841,25 @@ fn line(
         active: input.current_conversation() == Some(c.id.as_str()),
         parent,
         open,
+        more,
+        stem: !children.is_empty(),
         descendants: below,
         menu: input.conversation_menu,
     }));
-    if !(parent && open) {
+    if children.is_empty() {
         return;
     }
     // Its line goes on past its own, to its next.
-    let through = if depth > 0 && branch == Some(Branch::Middle) {
+    let through = if (1..32).contains(&depth) && branch == Some(Branch::Middle) {
         rails | (1 << depth)
     } else {
         rails
     };
-    if input.collapse_completed_children {
+    if input.compact.is_none() && input.collapse_completed_children {
         let current = input.current_conversation();
         let mut active_children: Vec<&AppConversation> = Vec::new();
         let mut completed_children: Vec<&AppConversation> = Vec::new();
-        for child in &c.children {
+        for child in &children {
             if is_completed_subtree(child, current) {
                 completed_children.push(child);
             } else {
@@ -678,7 +872,7 @@ fn line(
                 line(
                     input,
                     child,
-                    depth + 1,
+                    depth.saturating_add(1),
                     Some(Branch::Middle),
                     through,
                     false,
@@ -695,7 +889,7 @@ fn line(
                 parent: c.id.clone(),
                 count: completed_children.len() as u32,
                 open: toggle_open,
-                depth: depth + 1,
+                depth: depth.saturating_add(1),
                 branch: toggle_branch,
                 rails: through,
             }));
@@ -707,20 +901,38 @@ fn line(
                     } else {
                         Branch::Middle
                     };
-                    line(input, child, depth + 1, Some(b), through, false, timed, out);
+                    line(
+                        input,
+                        child,
+                        depth.saturating_add(1),
+                        Some(b),
+                        through,
+                        false,
+                        timed,
+                        out,
+                    );
                 }
             }
             return;
         }
     }
-    let n = c.children.len();
-    for (i, child) in c.children.iter().enumerate() {
+    let n = children.len();
+    for (i, child) in children.into_iter().enumerate() {
         let b = if i + 1 == n {
             Branch::Last
         } else {
             Branch::Middle
         };
-        line(input, child, depth + 1, Some(b), through, false, timed, out);
+        line(
+            input,
+            child,
+            depth.saturating_add(1),
+            Some(b),
+            through,
+            false,
+            timed,
+            out,
+        );
     }
 }
 
@@ -807,6 +1019,7 @@ mod tests {
             project_menu: false,
             conversation_menu: false,
             collapse_completed_children: false,
+            compact: None,
         }
     }
 
@@ -920,8 +1133,30 @@ mod tests {
         let i = input(&projects, &target, &folded);
         let rows = super::rows(&i, &HashMap::new());
         let Row::Line(p) = &rows[2] else { panic!() };
-        assert_eq!(p.status, Some(ConversationStatus::Waiting));
+        // Parent keeps its own status separately from its folded descendants' rollup.
+        assert_eq!(p.status, Some(ConversationStatus::Running));
+        assert_eq!(p.folded_status, Some(ConversationStatus::Waiting));
         assert_eq!(rows.len(), 3);
+        let idle_parent = [project(
+            "app",
+            vec![conv(
+                "p",
+                None,
+                vec![
+                    conv(
+                        "c1",
+                        None,
+                        vec![conv("g", Some(ConversationStatus::Waiting), vec![])],
+                    ),
+                    conv("c2", None, vec![]),
+                ],
+            )],
+        )];
+        let i = input(&idle_parent, &target, &folded);
+        let rows = super::rows(&i, &HashMap::new());
+        let Row::Line(p) = &rows[2] else { panic!() };
+        assert_eq!(p.status, None);
+        assert_eq!(p.folded_status, Some(ConversationStatus::Waiting));
     }
 
     #[test]
@@ -1005,6 +1240,337 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].drawn_icon);
         assert!(!lines[1].drawn_icon);
+    }
+
+    #[test]
+    fn compact_outline_counts_only_conversations() {
+        let team = (0..13)
+            .map(|i| {
+                let tasks = (0..1 + (i + 1) % 6)
+                    .map(|j| conv(&format!("task-{i}-{j}"), None, vec![]))
+                    .collect();
+                let status = (i == 1).then_some(ConversationStatus::Waiting);
+                conv(&format!("worker-{i}"), status, tasks)
+            })
+            .collect();
+        let projects = [project("app", vec![conv("lead", None, team)])];
+        let current = AppCurrent {
+            conversation: Some("worker-0".into()),
+            ..Default::default()
+        };
+        let target = AppTarget::default();
+        let mut counts = vec![];
+        for expanded in [false, true] {
+            let fold = |k: &str, d| if k == "lead:more" { expanded } else { d };
+            let mut i = input(&projects, &target, &fold);
+            i.current = Some(&current);
+            let layout = ChildLayout::default();
+            i.compact = Some(&layout);
+            let outline = rows(&i, &names(Some(&projects), None, false));
+            // Exclude the section and project headings.
+            let count = outline.len() - 2;
+            eprintln!("expanded={expanded} rows={count}");
+            counts.push(count);
+        }
+        assert_eq!(counts, [3, 16]);
+    }
+
+    fn lines(input: &Input<'_>) -> Vec<Line> {
+        rows(input, &names(input.projects, None, false))
+            .into_iter()
+            .filter_map(|r| match r {
+                Row::Line(l) => Some(l),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn inline_count_excludes_attention_selection_and_three_latest_stops() {
+        use ConversationStatus::*;
+        let mut children = vec![
+            conv("run", Some(Running), vec![]),
+            conv("wait", Some(Waiting), vec![]),
+            conv("err", Some(Error), vec![]),
+            conv("new", Some(Unread), vec![]),
+            conv("selected", None, vec![]),
+        ];
+        let now = 100_000_000.0;
+        for age in [4, 1, 2, 3, 86_400_000, -1] {
+            let mut c = conv(&age.to_string(), None, vec![]);
+            c.stopped_ms = now - f64::from(age);
+            children.push(c);
+        }
+        let projects = [project("app", vec![conv("lead", None, children)])];
+        let target = AppTarget::default();
+        let current = AppCurrent {
+            conversation: Some("selected".into()),
+            ..Default::default()
+        };
+        let mut i = input(&projects, &target, &|_, d| d);
+        i.current = Some(&current);
+        let layout = ChildLayout {
+            now,
+            ..Default::default()
+        };
+        i.compact = Some(&layout);
+        let visible = lines(&i);
+        assert_eq!(visible[0].more, Some(3));
+        assert_eq!(
+            visible.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
+            [
+                "lead", "run", "wait", "err", "new", "selected", "1", "2", "3"
+            ]
+        );
+        assert_eq!(visible.last().unwrap().branch, Some(Branch::Last));
+        assert!(
+            visible[1..8]
+                .iter()
+                .all(|l| l.branch == Some(Branch::Middle))
+        );
+    }
+
+    #[test]
+    fn recent_window_uses_only_real_stops_in_the_last_day() {
+        let now = 100_000_000.0;
+        let children = [
+            ("none", 0.0),
+            ("older", now - 86_400_001.0),
+            ("boundary", now - 86_400_000.0),
+            ("recent", now - 86_399_999.0),
+            ("future", now + 1.0),
+        ]
+        .into_iter()
+        .map(|(id, stopped_ms)| C {
+            stopped_ms,
+            ..conv(id, None, vec![])
+        })
+        .collect();
+        let projects = [project("app", vec![conv("lead", None, children)])];
+        let target = AppTarget::default();
+        let mut i = input(&projects, &target, &|_, d| d);
+        let mut layout = ChildLayout::default();
+        layout.update(&i, false, now);
+        layout.update(&i, true, now + 2.0);
+        i.compact = Some(&layout);
+        let visible = lines(&i);
+        assert_eq!(visible[0].more, Some(4));
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[1].id, "recent");
+        let mut after = input(&projects, &target, &|_, d| d);
+        layout.update(&after, false, now + 2.0);
+        after.compact = Some(&layout);
+        let refreshed = lines(&after);
+        assert_eq!(refreshed.len(), 2);
+        assert_eq!(refreshed[1].id, "future");
+    }
+
+    #[test]
+    fn one_level_at_a_time_with_live_urgency_and_current_path() {
+        use ConversationStatus::*;
+        let team = vec![
+            conv(
+                "a",
+                None,
+                vec![
+                    conv("wait", Some(Waiting), vec![]),
+                    conv("x", None, vec![]),
+                    conv("y", None, vec![]),
+                ],
+            ),
+            conv("b", None, vec![conv("run", Some(Running), vec![])]),
+            conv("c", None, vec![]),
+        ];
+        let projects = [project("app", vec![conv("lead", Some(Error), team)])];
+        let target = AppTarget::default();
+        let mut i = input(&projects, &target, &|_, d| d);
+        let layout = ChildLayout::default();
+        i.compact = Some(&layout);
+        let closed = lines(&i);
+        assert_eq!(closed.len(), 1);
+        // Own status stays in `status`; folded children's waiting stays in `folded_status`.
+        assert_eq!(closed[0].status, Some(Error));
+        assert_eq!(closed[0].folded_status, Some(Waiting));
+        assert!(!closed[0].stem);
+        let restored = HashMap::from([("lead:more", true), ("a:more", false)]);
+        let fold = |key: &str, d| restored.get(key).copied().unwrap_or(d);
+        i.fold = &fold;
+        let open = lines(&i);
+        assert_eq!(open.len(), 6);
+        assert!(open[0].open && open[0].stem);
+        assert_eq!(open[0].status, Some(Error));
+        assert_eq!(open[0].folded_status, None);
+        assert_eq!(open[1].more, Some(2));
+        assert_eq!(open[2].branch, Some(Branch::Last));
+        assert_eq!(open[2].rails, 2);
+        assert_eq!(open[4].status, Some(Running));
+        assert_eq!(open[4].folded_status, None);
+        i.fold = &|_, d| d;
+        let selected = AppCurrent {
+            conversation: Some("x".into()),
+            ..Default::default()
+        };
+        i.current = Some(&selected);
+        let visible = lines(&i);
+        assert_eq!(visible[0].more, Some(2));
+        assert_eq!(visible[1].more, Some(0));
+        assert!(visible[3].active);
+        assert_eq!(visible[4].id, "y");
+    }
+
+    #[test]
+    fn pointer_holds_positions_but_not_status_until_leave_insert_or_toggle() {
+        use ConversationStatus::*;
+        let mut projects = [project(
+            "app",
+            vec![conv(
+                "lead",
+                None,
+                vec![
+                    conv("a", Some(Running), vec![]),
+                    conv("b", None, vec![]),
+                    conv("c", None, vec![]),
+                ],
+            )],
+        )];
+        let target = AppTarget::default();
+        let mut layout = ChildLayout::default();
+        let mut draw = |projects: &[AppSidebarProject], hover, expand| {
+            let fold = |k: &str, d| if k == "lead:more" { expand } else { d };
+            let mut i = input(projects, &target, &fold);
+            layout.update(&i, hover, 100.0);
+            i.compact = Some(&layout);
+            lines(&i)
+        };
+        assert_eq!(draw(&projects, true, false)[1].id, "a");
+        let children = &mut projects[0].conversations[0].children;
+        children[0].status = None;
+        children[1].status = Some(Running);
+        children.swap(0, 1);
+        let held = draw(&projects, true, false);
+        assert_eq!(held[1].id, "a");
+        assert_eq!(held[1].status, None);
+        assert_eq!(held[0].status, None);
+        assert_eq!(held[0].folded_status, Some(Running));
+        assert_eq!(draw(&projects, false, false)[1].id, "b");
+        draw(&projects, true, false);
+        projects[0].conversations[0].children[0].status = None;
+        assert_eq!(draw(&projects, true, false).len(), 2);
+        projects[0].conversations[0]
+            .children
+            .push(conv("d", None, vec![]));
+        assert_eq!(draw(&projects, true, false).len(), 1);
+        projects[0].conversations[0].children[1].status = Some(Waiting);
+        let open = draw(&projects, true, true);
+        assert_eq!(open.len(), 5);
+        assert_eq!(open[0].more, Some(3));
+    }
+
+    #[test]
+    fn a_new_row_does_not_release_pending_moves() {
+        use ConversationStatus::*;
+        let mut projects = [project(
+            "app",
+            vec![
+                conv("first", None, vec![]),
+                conv("second", Some(Running), vec![]),
+                conv("last", None, vec![]),
+            ],
+        )];
+        let target = AppTarget::default();
+        let mut layout = ChildLayout::default();
+        let mut draw = |p: &[AppSidebarProject], held| {
+            let mut i = input(p, &target, &|_, d| d);
+            layout.update(&i, held, 100.0);
+            i.compact = Some(&layout);
+            lines(&i)
+                .into_iter()
+                .map(|l| (l.id.to_string(), l.status))
+                .collect::<Vec<_>>()
+        };
+        draw(&projects, true);
+        let list = &mut projects[0].conversations;
+        list.swap(0, 1);
+        list[0].status = None;
+        list[1].status = Some(Waiting);
+        assert_eq!(draw(&projects, true)[0], ("first".into(), Some(Waiting)));
+        projects[0]
+            .conversations
+            .insert(0, conv("new", None, vec![]));
+        let mut order = |p: &[AppSidebarProject], held| {
+            draw(p, held)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(order(&projects, true), ["new", "first", "second", "last"]);
+        projects[0].conversations[0].title = "Confirmed".into();
+        assert_eq!(order(&projects, true), ["new", "first", "second", "last"]);
+        projects[0].conversations.remove(3);
+        assert_eq!(order(&projects, true), ["new", "first", "second"]);
+        assert_eq!(order(&projects, false), ["new", "second", "first"]);
+    }
+
+    #[test]
+    fn subconversation_rollup_respects_local_status_priority_and_own_status() {
+        use ConversationStatus::*;
+        let mut seen_error = conv("seen-err", Some(Error), vec![]);
+        seen_error.local_status = true;
+        let idle_peer = conv("idle-peer", None, vec![]);
+        let projects = [project(
+            "app",
+            vec![
+                // Viewed error stays on the child row, does not keep it expanded, and does not roll up.
+                conv(
+                    "parent-quiet",
+                    None,
+                    vec![seen_error.clone(), idle_peer.clone()],
+                ),
+                // Priority: running beats unviewed error; waiting beats running.
+                conv(
+                    "parent-run-over-err",
+                    None,
+                    vec![
+                        conv("c-err", None, vec![conv("g-err", Some(Error), vec![])]),
+                        conv("c-run", None, vec![conv("g-run", Some(Running), vec![])]),
+                    ],
+                ),
+                // Own status (even unread) wins over collapsed child waiting.
+                conv(
+                    "parent-own-wins",
+                    Some(Unread),
+                    vec![
+                        conv("c-wait", None, vec![conv("g-wait", Some(Waiting), vec![])]),
+                        idle_peer,
+                    ],
+                ),
+            ],
+        )];
+        let target = AppTarget::default();
+        let fold = |k: &str, d| if k == "parent-quiet:more" { false } else { d };
+        let mut i = input(&projects, &target, &fold);
+        let layout = ChildLayout::default();
+        i.compact = Some(&layout);
+        let visible = lines(&i);
+        assert_eq!(visible[0].id, "parent-quiet");
+        assert_eq!(visible[0].status, None);
+        assert_eq!(visible[0].folded_status, None);
+        assert_eq!(visible[0].more, Some(2));
+        assert_eq!(visible[1].id, "parent-run-over-err");
+        assert_eq!(visible[1].status, None);
+        assert_eq!(visible[1].folded_status, Some(Running));
+        assert_eq!(visible[2].id, "parent-own-wins");
+        assert_eq!(visible[2].status, Some(Unread));
+        assert_eq!(visible[2].folded_status, Some(Waiting));
+
+        // Expanding `parent-quiet` still shows the error mark on the child itself.
+        let open_fold = |k: &str, d| if k == "parent-quiet:more" { true } else { d };
+        i.fold = &open_fold;
+        let expanded = lines(&i);
+        assert_eq!(expanded[1].id, "seen-err");
+        assert_eq!(expanded[1].status, Some(Error));
+        assert_eq!(expanded[1].folded_status, None);
     }
 
     #[test]

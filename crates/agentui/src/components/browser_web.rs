@@ -2945,7 +2945,7 @@ pub fn BrowserWebPage(
                                                                                     ),
                                                                             )
                                                                             .child(
-                                                                                nsh_core::element::input()
+                                                                                crate::text_input::tracked_input()
                                                                                     .element_ref(&request_ref)
                                                                                     .test_id("browser-pick-request")
                                                                                     .label(move || labels().request)

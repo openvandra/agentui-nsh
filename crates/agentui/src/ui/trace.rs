@@ -370,7 +370,6 @@ pub fn TraceCollapsibleTrigger(props: TraceCollapsibleTriggerProps) -> impl Into
         .self_start()
         .max_w(relative(1.0))
         .min_w_0()
-        .cursor_pointer()
         .items_center()
         .gap_1()
         .text_left()

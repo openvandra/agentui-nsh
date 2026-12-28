@@ -677,6 +677,7 @@ pub fn BrowserRemotePage(
     // A copy or a cut while the field has the focus: the field's own ⌘C and
     // ⌘X are not the page's (agentui prevents them), so they are bound over it.
     let field_focused = signal(false);
+    crate::text_input::track_focus(move || field_focused.get());
     let copy = move |cut: bool| {
         if blocked() || !props.has_copy_selection.get_untracked() {
             return;
@@ -1269,6 +1270,7 @@ fn remote_select(
                                     })
                                     .hover(|s| s.style_with(|s| s.bg(color::accent())))
                                     .focus_visible(|s| s.style_with(|s| s.bg(color::accent())))
+                                    .when(!disabled, |v| v.cursor_pointer())
                                     .on_press(choose)
                                     .child(text(o.label.clone()).flex_1().min_w_0().truncate())
                                     .child(

@@ -75,6 +75,9 @@ pub fn NativeSelect(props: NativeSelectProps, cx: Scope<NativeSelectEvent>) -> i
     });
     let place = crate::places::take::<super::field::FieldPlaces>(Some(trigger), || 0, false);
     nsh_base::select()
+        .item_class(Some(SharedString::from(
+            "cursor-pointer disabled:cursor-default",
+        )))
         .items(props.items)
         .value(move || nsh_base::SelectValue::Controlled(value.get()))
         .placeholder(props.placeholder)
@@ -82,6 +85,8 @@ pub fn NativeSelect(props: NativeSelectProps, cx: Scope<NativeSelectEvent>) -> i
         .accessibility_label(move || props.accessibility_label.get().or_else(|| labelled.get()))
         .trigger(
             view()
+                .cursor_pointer()
+                .disabled_style(|s| s.cursor(nsh_core::Cursor::NotAllowed))
                 .element_ref(&trigger)
                 .flex_row()
                 .items_center()

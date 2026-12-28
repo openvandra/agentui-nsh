@@ -741,14 +741,32 @@ impl Q {
         }
     }
 
-    fn reorder(self, next: Vec<SharedString>) {
+    // Read the sender and text before the owner can replace the items.
+    fn confirmation(self, id: &SharedString, action: SharedString) -> SharedString {
+        self.props.items.with_untracked(|items| {
+            match items.iter().find(|i| i.id == *id && i.from.is_some()) {
+                Some(item) => format!("{action}: {}", described_words(item)).into(),
+                None => action,
+            }
+        })
+    }
+
+    fn reorder(self, next: Vec<SharedString>, moved: &SharedString) {
+        if let Some(index) = next.iter().position(|i| i == moved) {
+            let action =
+                (self.labels.get_untracked().announce_moved)((index + 1) as f64, next.len() as f64);
+            self.announce(self.confirmation(moved, action));
+        }
         self.cx.emit(ComposerQueueEvent::Reorder(next));
     }
 
     fn remove(self, ids: Vec<SharedString>) {
-        let n = ids.len() as f64;
+        let action = (self.labels.get_untracked().announce_removed)(ids.len() as f64);
+        self.announce(match ids.as_slice() {
+            [id] => self.confirmation(id, action),
+            _ => action,
+        });
         self.cx.emit(ComposerQueueEvent::Remove(ids));
-        self.announce((self.labels.get_untracked().announce_removed)(n));
     }
 }
 
@@ -779,7 +797,7 @@ fn icon_action_at(
     press: impl Fn() + 'static,
 ) -> nsh_core::element::View {
     let coarse = !is_desktop();
-    let b = nsh_base::button();
+    let b = crate::press::button();
     let b = match at {
         Some(at) => b.element_ref(&at),
         None => b,
@@ -840,15 +858,24 @@ fn queue_index(position: impl Fn() -> usize + Copy + 'static, next: bool, big: b
         .child(text(move || position().to_string()).tabular_nums())
 }
 
-/// agentui's `QueueThumbs`: up to two 20-point tiles.
-fn thumbs(item: ReadSignal<QueuedMessage>) -> impl IntoElement {
+fn has_thumb(a: &QueuedAttachment) -> bool {
+    a.kind == QueuedAttachmentKind::Image && a.src.as_ref().is_some_and(|src| !src.is_empty())
+}
+
+/// agentui's `QueueThumbs`: up to two 20-point tiles, what can be seen first.
+fn thumbs(item: impl Fn() -> QueuedMessage + Copy + 'static) -> impl IntoElement {
     view()
         .accessible(false)
         .flex_row()
         .flex_shrink_0()
         .gap_1()
         .child(each(
-            move || item.with(|i| i.attachments.iter().take(2).cloned().collect::<Vec<_>>()),
+            move || {
+                let mut files = item().attachments;
+                files.sort_by_key(|a| (!has_thumb(a), a.kind != QueuedAttachmentKind::Image));
+                files.truncate(2);
+                files
+            },
             |a| a.id.clone(),
             move |a, _| {
                 let id = a.with_untracked(|a| a.id.clone());
@@ -866,9 +893,7 @@ fn thumbs(item: ReadSignal<QueuedMessage>) -> impl IntoElement {
                             .border_color(color::border())
                     })
                     .child(when(
-                        move || {
-                            a.with(|a| a.kind == QueuedAttachmentKind::Image && a.src.is_some())
-                        },
+                        move || a.with(has_thumb),
                         move || {
                             image(move || a.with(|a| a.src.clone().unwrap_or_default().to_string()))
                                 .size_full()
@@ -876,9 +901,7 @@ fn thumbs(item: ReadSignal<QueuedMessage>) -> impl IntoElement {
                         },
                     ))
                     .child(when(
-                        move || {
-                            a.with(|a| !(a.kind == QueuedAttachmentKind::Image && a.src.is_some()))
-                        },
+                        move || !a.with(has_thumb),
                         move || {
                             glyph_stroked(
                                 move || {
@@ -905,6 +928,7 @@ fn from_part(q: Q, item: ReadSignal<QueuedMessage>, key: &'static str) -> AnyEle
     match untracked(|| q.props.render_from.get()) {
         Some(r) => view()
             .min_w_0()
+            .flex_shrink(1.0)
             .flex_row()
             .child(dynamic(move || {
                 r.render(format!("{key}:{id}"), item.get()).into_element()
@@ -914,6 +938,19 @@ fn from_part(q: Q, item: ReadSignal<QueuedMessage>, key: &'static str) -> AnyEle
             .truncate()
             .into_element(),
     }
+}
+
+fn shelf_from(q: Q, item: ReadSignal<QueuedMessage>, key: &'static str) -> impl IntoElement {
+    let id = item.with_untracked(|i| i.id.clone());
+    view()
+        .test_id(&format!("queue:from:{id}"))
+        .flex_row()
+        .min_w_0()
+        .flex_shrink_0()
+        .overflow_hidden()
+        .font_weight(FontWeight::MEDIUM)
+        .max_w(relative(1.0 / 3.0))
+        .child(from_part(q, item, key))
 }
 
 /// What a row's buttons are described by: where it is from, its text.
@@ -1000,7 +1037,7 @@ pub fn ComposerQueue(props: ComposerQueueProps, cx: Scope<ComposerQueueEvent>) -
         let words = untracked(|| {
             props
                 .items
-                .with(|items| items.iter().find(|i| i.id == id).map(|i| i.text.clone()))
+                .with(|items| items.iter().find(|i| i.id == id).map(described_words))
         })
         .unwrap_or_default();
         let announcement = formatted.get_untracked().and_then(|format| {
@@ -1050,12 +1087,7 @@ pub fn ComposerQueue(props: ComposerQueueProps, cx: Scope<ComposerQueueEvent>) -
         }
         let all = ids.get_untracked();
         let next = apply_order(&all, &move_in(&visible, from, to as usize));
-        let position = next.iter().position(|i| *i == id).unwrap_or(0) + 1;
-        q.reorder(next);
-        q.announce((labels.get_untracked().announce_moved)(
-            position as f64,
-            all.len() as f64,
-        ));
+        q.reorder(next, &id);
         q.focus(Some(&id));
     };
     effect(move || {
@@ -1165,12 +1197,14 @@ fn phone_shelf(q: Q, managing: Signal<bool>) -> impl IntoElement {
                 .focusable(true)
                 .optional_label(move || {
                     let n = rest();
+                    let words = described_words(&first());
                     Some(if n > 0 {
-                        format!("{} +{n}", first().text).into()
+                        format!("{words} +{n}").into()
                     } else {
-                        first().text
+                        words
                     })
                 })
+                .cursor_pointer()
                 .on_press(move || managing.set(true))
                 .flex_row()
                 .h_9()
@@ -1209,6 +1243,22 @@ fn phone_shelf(q: Q, managing: Signal<bool>) -> impl IntoElement {
                         )
                         .size(px(14.0))
                     },
+                ))
+                .child(when(
+                    move || !first().attachments.is_empty(),
+                    move || thumbs(first),
+                ))
+                .child(each(
+                    move || {
+                        let item = first();
+                        if item.from.is_some() {
+                            vec![item]
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                    |i| i.id.clone(),
+                    move |item, _| shelf_from(q, item, "phone-from"),
                 ))
                 .child(
                     text(move || first().text)
@@ -1380,6 +1430,7 @@ fn more_button(q: Q, expanded: Signal<bool>) -> impl IntoElement {
             expanded: Some(expanded.get()),
             ..Default::default()
         })
+        .cursor_pointer()
         .on_press(move || expanded.update(|e| *e = !*e))
         .self_start()
         .flex_row()
@@ -1535,7 +1586,6 @@ fn shelf_row(
     };
     let leave = Rc::new(leave);
     let words_id = format!("queue:text:{id}");
-    let from_id = format!("queue:from:{id}");
     let row = view()
         .test_id(&format!("queue:{id}"))
         .group()
@@ -1617,7 +1667,8 @@ fn shelf_row(
     let release = move |_: &ResponderEvent| {
         let visible = shown_ids.get_untracked();
         if let Some(next) = reorder.release(&visible) {
-            q.reorder(apply_order(&q.ids.get_untracked(), &next));
+            let moved = item.with_untracked(|i| i.id.clone());
+            q.reorder(apply_order(&q.ids.get_untracked(), &next), &moved);
         }
     };
     let handle_view = {
@@ -1627,6 +1678,8 @@ fn shelf_row(
         view()
             .element_ref(&handle)
             .test_id(&format!("queue:handle:{id}"))
+            .cursor(nsh_core::Cursor::Grab)
+            .disabled_style(|s| s.cursor(nsh_core::Cursor::Default))
             .role(AccessibilityRole::Button)
             .focusable(true)
             .optional_label(move || Some((q.labels.get().move_)((index.get() + 1) as f64)))
@@ -1747,11 +1800,7 @@ fn shelf_row(
                             let mut next = rest[..t].to_vec();
                             next.push(id.clone());
                             next.extend_from_slice(&rest[t..]);
-                            q.reorder(next);
-                            q.announce((q.labels.get_untracked().announce_moved)(
-                                (t + 1) as f64,
-                                all.len() as f64,
-                            ));
+                            q.reorder(next, &id);
                             q.focus(Some(&id));
                         },
                     )
@@ -1802,7 +1851,7 @@ fn shelf_row(
     .child(queue_index(move || index.get() + 1, false, false).test_id(&format!("queue:index:{id}")))
     .child(when(
         move || item.with(|i| !i.attachments.is_empty()),
-        move || thumbs(item),
+        move || thumbs(move || item.get()),
     ))
     .child(when(
         move || item.with(|i| i.icon.is_some()),
@@ -1817,17 +1866,7 @@ fn shelf_row(
     ))
     .child(when(
         move || item.with(|i| i.from.is_some()),
-        move || {
-            view()
-                .test_id(&from_id)
-                .flex_row()
-                .min_w_0()
-                .flex_shrink_0()
-                .overflow_hidden()
-                .font_weight(FontWeight::MEDIUM)
-                .max_w(relative(1.0 / 3.0))
-                .child(from_part(q, item, "shelf-from"))
-        },
+        move || shelf_from(q, item, "shelf-from"),
     ))
     .child(
         view()
@@ -1919,10 +1958,6 @@ impl M {
         }
     }
 
-    fn reorder(self, next: Vec<SharedString>) {
-        self.q.reorder(next);
-    }
-
     fn move_by(self, id: &SharedString, delta: isize) {
         let visible = self.visible.get_untracked();
         let Some(from) = visible.iter().position(|v| v == id) else {
@@ -1934,13 +1969,7 @@ impl M {
         }
         let ids = self.q.ids.get_untracked();
         let next = apply_order(&ids, &move_in(&visible, from, to as usize));
-        let position = next.iter().position(|i| i == id).unwrap_or(0) + 1;
-        self.reorder(next);
-        self.q
-            .announce((self.q.labels.get_untracked().announce_moved)(
-                position as f64,
-                ids.len() as f64,
-            ));
+        self.q.reorder(next, id);
         self.focus_row(Some(id));
     }
 
@@ -1948,11 +1977,16 @@ impl M {
         let ids = self.q.ids.get_untracked();
         let chosen = self.chosen.get_untracked();
         let (picked, rest): (Vec<_>, Vec<_>) = ids.into_iter().partition(|i| chosen.contains(i));
-        self.reorder(if top {
+        let next = if top {
             [picked, rest].concat()
         } else {
             [rest, picked].concat()
-        });
+        };
+        if let [id] = chosen.as_slice() {
+            self.q.reorder(next, id);
+        } else {
+            self.q.cx.emit(ComposerQueueEvent::Reorder(next));
+        }
     }
 
     fn remove(self, removed: Vec<SharedString>) {
@@ -2008,7 +2042,7 @@ fn queue_dialog(q: Q, managing: Signal<bool>) -> impl IntoElement {
             } else {
                 items
                     .iter()
-                    .filter(|i| i.text.to_lowercase().contains(&needle))
+                    .filter(|i| described_words(i).to_lowercase().contains(&needle))
                     .cloned()
                     .collect()
             }
@@ -2249,7 +2283,7 @@ fn filter_field(m: M) -> impl IntoElement {
         })
         .child(glyph(IconName::Search01, Some(IconTone::Muted), 16.0).into_element())
         .child(
-            nsh_core::element::input()
+            crate::text_input::tracked_input()
                 .element_ref(&m.filter)
                 .role(AccessibilityRole::Search)
                 .value(move || m.query.get().to_string())
@@ -2661,7 +2695,8 @@ fn dialog_row(
     };
     let release = move |_: &ResponderEvent| {
         if let Some(next) = reorder.release(&m.visible.get_untracked()) {
-            m.reorder(apply_order(&q.ids.get_untracked(), &next));
+            let moved = item.with_untracked(|i| i.id.clone());
+            q.reorder(apply_order(&q.ids.get_untracked(), &next), &moved);
         }
     };
     let handle = {
@@ -2670,6 +2705,8 @@ fn dialog_row(
         let editing_disabled = is_editing.clone();
         view()
             .test_id(&format!("queue:manager:handle:{id}"))
+            .cursor(nsh_core::Cursor::Grab)
+            .disabled_style(|s| s.cursor(nsh_core::Cursor::Default))
             .disabled(move || !props.reorderable.get() || editing_disabled())
             .accessible(false)
             .flex_row()
@@ -2957,7 +2994,7 @@ fn dialog_row(
     crate::scroll::shield_while(row, elsewhere)
 }
 
-/// A message's files in the manager: its pictures by name or count, each
+/// A message's files in the manager: its pictures, their name or count, each
 /// other file by name.
 fn manager_files(q: Q, item: ReadSignal<QueuedMessage>) -> impl IntoElement {
     let images = move || {
@@ -2996,6 +3033,29 @@ fn manager_files(q: Q, item: ReadSignal<QueuedMessage>) -> impl IntoElement {
                 .line_height(LineHeight::Points(px(number::leading_xs())))
                 .text_color(color::muted_foreground())
         })
+        .child(each(
+            move || images().into_iter().filter(has_thumb).collect::<Vec<_>>(),
+            |a| a.id.clone(),
+            move |a, _| {
+                let id = a.with_untracked(|a| a.id.clone());
+                view()
+                    .test_id(&format!("queue:picture:{id}"))
+                    .role(AccessibilityRole::Image)
+                    .optional_label(move || Some(a.with(|a| a.name.clone())))
+                    .size_10()
+                    .overflow_hidden()
+                    .border_1()
+                    .style_with(|s| {
+                        s.rounded(px(number::radius_sm()))
+                            .border_color(color::border())
+                    })
+                    .child(
+                        image(move || a.with(|a| a.src.clone().unwrap_or_default().to_string()))
+                            .size_full()
+                            .object_fit(nsh_core::ResizeMode::Cover),
+                    )
+            },
+        ))
         .child(when(
             move || !images().is_empty(),
             move || {

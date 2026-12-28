@@ -152,6 +152,8 @@ pub struct AgentTurnProps {
     /// Its id: its work's fold is `"<id>:work"`.
     #[prop(default)]
     pub id: Prop<SharedString>,
+    /// The message scroller that records positions within this turn.
+    pub scroller: Prop<Option<f64>>,
     /// Its state.
     #[prop(default)]
     pub status: Prop<AgentTurnStatus>,
@@ -262,6 +264,7 @@ struct Shared {
     kinds: Prop<Vec<AgentKindWords>>,
     render: Prop<Option<Renderer<AgentTurnSlot>>>,
     nodes: Stored<HashMap<SharedString, ElementRef>>,
+    scroller: Option<(f64, Prop<SharedString>)>,
     cx: Option<Scope<AgentTurnEvent>>,
     step_cx: Option<Scope<AgentTurnStepEvent>>,
 }
@@ -606,7 +609,7 @@ fn fold_summary(
         FoldLabel::Run(running) => tool_line(title, TextSize::Sm2, running),
         FoldLabel::Plain => line_text(title, TextSize::Sm2).into_element(),
     };
-    let mut b = nsh_base::button()
+    let mut b = crate::press::button()
         .test_id(&id)
         .expanded(move || Some(expanded()))
         .on_press(press)
@@ -672,7 +675,7 @@ fn disclosure(turn: Turn, d: Disclosure) -> AnyElement {
     };
     let can_open = d.can_open;
     let tool = d.tool;
-    let mut button = nsh_base::button()
+    let mut button = crate::press::button()
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .disabled(move || !can_open.get())
@@ -818,6 +821,7 @@ pub fn AgentTurn(props: AgentTurnProps, cx: Scope<AgentTurnEvent>) -> impl IntoE
         kinds: props.kinds,
         render: props.render_slot,
         nodes: stored(HashMap::new()),
+        scroller: props.scroller.get_untracked().map(|id| (id, props.id)),
         cx: Some(cx),
         step_cx: None,
     };
@@ -1848,6 +1852,14 @@ fn part_row(row: Rc<SegRow>, id: SharedString, index: ReadSignal<usize>) -> AnyE
     view()
         .element_ref(&node)
         .test_id(&format!("{id}:part"))
+        .when_some(shared.scroller, |view, (instance, row)| {
+            view.on_layout(crate::ui::message_scroller::track_part(
+                instance,
+                row.get_untracked(),
+                id.clone(),
+                node,
+            ))
+        })
         .style_with(move |s| match look_row.get() {
             RowLook::Hidden => s.hidden(),
             RowLook::MediaSingle => s.w(px((width.get() / 6.0).floor())),
@@ -3102,7 +3114,7 @@ pub fn AgentTurnTarget(
     when(
         move || links_allowed && props.href.with(Option::is_some),
         move || {
-            nsh_base::button()
+            crate::press::button()
                 .role(AccessibilityRole::Link)
                 .on_press(move || {
                     cx.emit(AgentTurnTargetEvent::Press);
@@ -3285,6 +3297,7 @@ pub fn AgentTurnStep(props: AgentTurnStepProps, cx: Scope<AgentTurnStepEvent>) -
         kinds: Prop::from(Vec::<AgentKindWords>::new()),
         render: props.render_slot,
         nodes: stored(HashMap::new()),
+        scroller: None,
         cx: None,
         step_cx: Some(cx),
     };

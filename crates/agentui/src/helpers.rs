@@ -19,6 +19,7 @@ use crate::{
         clamp, composer,
         conversation_find::{self, ConversationFindItem, ConversationMatch},
         conversation_status::ConversationStatusMarkStatus,
+        markdown::{self, MarkdownTag},
         message_reader, search_highlight,
         table_preview::{self, TableAlign},
         table_viewer,
@@ -695,6 +696,16 @@ impl NativeHelpers {
         let (matches, more) =
             conversation_find::find_conversation_matches_limited(&items, &query, cap);
         JsConversationFindResult { matches, more }
+    }
+
+    /// Parse original Markdown with application-defined inline tags.
+    pub fn parse_tagged_markdown(
+        source: String,
+        protocols: Vec<SharedString>,
+        tags: Vec<MarkdownTag>,
+        streaming: bool,
+    ) -> nsh_base::text_view::Document {
+        markdown::parse_tagged(&source, &protocols, tags, streaming)
     }
 
     /// Splits a Markdown message into ATX heading sections outside fenced code

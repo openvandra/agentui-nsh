@@ -347,7 +347,7 @@ fn action_button(
     let state = footer_state();
     let hovered = signal(false);
     let hint = signal(false);
-    nsh_base::button()
+    crate::press::button()
         .part_test_id(test_id)
         .accessibility_label(move || Some(label.get()))
         .disabled(disabled)
@@ -506,7 +506,7 @@ pub fn AgentTurnRetry(
                         set_popup(state, *o);
                     })
                     .trigger(
-                        nsh_base::button()
+                        crate::press::button()
                             .accessibility_label(move || Some(more()))
                             .tooltip(label_hint(more, None, || None, |_, _| {}))
                             .items_center()
@@ -704,7 +704,7 @@ pub fn AgentTurnInfo(props: AgentTurnInfoProps) -> impl IntoElement {
                     view()
                         .flex_shrink_0()
                         .child(
-                            nsh_base::button()
+                            crate::press::button()
                                 .part_test_id(props.test_id)
                                 .accessibility_label(move || narrow_name.get())
                                 .element_ref(&popup.anchor)

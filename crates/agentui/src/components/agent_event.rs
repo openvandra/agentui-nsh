@@ -504,7 +504,7 @@ pub fn AgentEvent(props: AgentEventProps, cx: Scope<AgentEventEvent>) -> impl In
                     .min_w_0()
                     .items_start()
                     .child(
-                        nsh_base::button()
+                        crate::press::button()
                             .part_test_id(props.test_id)
                             .accessibility_label(pill_label)
                             .expanded(move || Some(is_open()))

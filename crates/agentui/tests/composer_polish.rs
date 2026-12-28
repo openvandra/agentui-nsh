@@ -338,30 +338,61 @@ fn composer_talk_overlay_renders_arc_targets_and_rolling_levels() {
 #[component]
 fn TakeoverDemo() -> impl IntoElement {
     let value = signal(vec![ComposerPart::text("Keep this draft")]);
-    let has_request = signal(false);
+    let request = signal(None::<&str>);
     let aside = signal(false);
     let stopped = signal(0u32);
     let revealed = signal(0u32);
+    for (key, id) in [
+        ("mod+shift+2", Some("first")),
+        ("mod+shift+3", Some("second")),
+        ("mod+shift+1", None),
+    ] {
+        on_key_with(
+            key,
+            KeyOptions {
+                when: nsh_core::keymap::When::Always,
+                over_focused: nsh_core::keymap::OverFocused::Always,
+                ..Default::default()
+            },
+            move |_| {
+                set_timeout(Duration::from_millis(10), move || request.set(id));
+            },
+        );
+    }
+    let card = serde_json::json!({"version":"1.0","createSurface":{
+        "surfaceId":"form", "dataModel":{"note":""},
+        "components":[{"id":"root","component":"TextField","value":{"@path":"/note"}}]
+    }});
     let req_node = agentui::node::shown(
-        move || has_request.get(),
+        move || request.get().is_some(),
         move || {
             nsh_base::button()
                 .test_id("allow")
-                .child("Allow once")
-                .on_press(move || has_request.set(false))
+                .child(text(move || {
+                    format!("Allow {}", request.get().unwrap_or_default())
+                }))
+                .on_press(move || request.set(None))
         },
     );
     view()
         .p_4()
         .gap_3()
+        .child(components::a2ui_surface().messages(card.to_string()))
         .child(
             nsh_base::button()
                 .test_id("ask")
                 .child("Ask")
-                .on_press(move || has_request.set(true)),
+                .on_press(move || request.set(Some("first"))),
+        )
+        .child(
+            components::model_picker()
+                .test_id(Some("picker".into()))
+                .custom_model(true)
+                .custom_input(true),
         )
         .child(
             components::composer_takeover()
+                .request_id(move || request.get().map(SharedString::from))
                 .slot_nodes(move || agentui::node::Nodes::of([("request", req_node.get())]))
                 .status(Some("Needs your approval".into()))
                 .stoppable(true)
@@ -388,6 +419,72 @@ fn TakeoverDemo() -> impl IntoElement {
         }))
         .child(text(move || format!("Stopped: {}", stopped.get())))
         .child(text(move || format!("Revealed: {}", revealed.get())))
+}
+
+#[test]
+fn composer_takeover_keeps_the_active_card_field_on_reveal_and_hide() {
+    let mut app = start::<TakeoverDemo>();
+    let field = "id:a2ui:form:root";
+    app.wait_for(field).unwrap();
+    app.type_text(field, "note").unwrap();
+    app.press_key("mod+shift+2").unwrap();
+    app.wait_for("id:allow").unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("a").unwrap();
+    assert_eq!(app.screen().input_text(field).unwrap(), Some("notea"));
+    app.press_key("mod+shift+1").unwrap();
+    app.wait_for_gone("id:allow", Duration::from_secs(1))
+        .unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("b").unwrap();
+    assert_eq!(app.screen().input_text(field).unwrap(), Some("noteab"));
+}
+
+#[test]
+fn composer_takeover_keeps_the_custom_model_field_across_requests() {
+    let mut app = start::<TakeoverDemo>();
+    let field = "label:Another model's id";
+    app.wait_for("id:picker").unwrap();
+    app.press("id:picker").unwrap();
+    app.wait_for(field).unwrap();
+    app.type_text(field, "model").unwrap();
+    for (key, request, letter, expected) in [
+        ("mod+shift+2", "Allow first", "a", "modela"),
+        ("mod+shift+3", "Allow second", "b", "modelab"),
+    ] {
+        app.press_key(key).unwrap();
+        app.wait_for(request).unwrap();
+        app.wait(Duration::from_millis(100)).unwrap();
+        app.press_key(letter).unwrap();
+        assert_eq!(app.screen().input_text(field).unwrap(), Some(expected));
+    }
+    app.press_key("mod+shift+1").unwrap();
+    app.wait_for_gone("id:allow", Duration::from_secs(1))
+        .unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("c").unwrap();
+    assert_eq!(app.screen().input_text(field).unwrap(), Some("modelabc"));
+    app.wait_for("Revealed: 0").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_gone(field, Duration::from_secs(1)).unwrap();
+    app.press_key("mod+shift+2").unwrap();
+    app.wait_for("Revealed: 1").unwrap();
+}
+
+#[test]
+fn composer_takeover_exchanges_focus_with_an_idle_editor() {
+    let mut app = start::<TakeoverDemo>();
+    app.wait_for("Draft: Keep this draft").unwrap();
+    app.type_text("id:composer:editor", "").unwrap();
+    app.press_key("mod+shift+2").unwrap();
+    app.wait_for("Revealed: 1").unwrap();
+    app.press_key("mod+shift+1").unwrap();
+    app.wait_for_gone("id:allow", Duration::from_secs(1))
+        .unwrap();
+    app.wait(Duration::from_millis(100)).unwrap();
+    app.press_key("mod+a").unwrap();
+    app.press_key("a").unwrap();
+    app.wait_for("Draft: a").unwrap();
 }
 
 #[test]
@@ -1100,6 +1197,196 @@ fn render_toolbar_measured_tools_fold_and_unfold() {
     app.press("id:widen").unwrap();
     app.wait_for_gone("label:Options", Duration::from_secs(2))
         .unwrap();
+}
+
+#[component]
+fn KeptToolsDemo() -> impl IntoElement {
+    let width = signal(700.0f32);
+    let level = signal(0u8);
+    let presses = signal(0u32);
+    let resize = move |name: &'static str, size| {
+        nsh_base::button()
+            .test_id(name)
+            .child(name)
+            .on_press(move || width.set(size))
+    };
+    let tools = components::composer_tools()
+        .measure(true)
+        .keep(true)
+        .on_layout_change(move |event: &components::ComposerToolsEvent| {
+            let components::ComposerToolsEvent::LayoutChange(_, next) = event;
+            level.set(*next as u8);
+        })
+        .child(when(
+            move || level.get() < 1,
+            || view().w(px(200.0)).flex_shrink_0(),
+        ))
+        .child(when(
+            move || level.get() < 2,
+            || view().w(px(260.0)).flex_shrink_0(),
+        ))
+        .child(
+            nsh_base::button()
+                .test_id("fixed")
+                .w(px(90.0))
+                .flex_shrink_0()
+                .child("Fixed")
+                .on_press(move || presses.set(presses.get_untracked() + 1)),
+        );
+    view()
+        .p_4()
+        .gap_3()
+        .child(resize("medium", 500.0))
+        .child(resize("small", 340.0))
+        .child(resize("large", 700.0))
+        .child(
+            view().w(move || px(width.get())).child(
+                components::composer()
+                    .one_line(Some(false))
+                    .child(components::composer_editor())
+                    .child(
+                        components::composer_toolbar()
+                            .child(tools)
+                            .child(components::composer_submit()),
+                    ),
+            ),
+        )
+        .child(text(move || format!("Level: {}", level.get())))
+        .child(text(move || format!("Presses: {}", presses.get())))
+}
+
+#[test]
+fn kept_tools_measure_both_folds_and_leave_the_last_button_clickable() {
+    let mut app = start::<KeptToolsDemo>();
+    app.wait_for("Level: 0").unwrap();
+    for (size, level, presses) in [
+        ("id:medium", "Level: 1", "Presses: 1"),
+        ("id:small", "Level: 2", "Presses: 2"),
+    ] {
+        app.press(size).unwrap();
+        app.wait_for(level).unwrap();
+        let fixed = app.screen().layout("id:fixed").unwrap().unwrap().bounds;
+        let options = app
+            .screen()
+            .layout("label:Options")
+            .unwrap()
+            .unwrap()
+            .bounds;
+        assert!((fixed.size.width.0 - 90.0).abs() < 1.0);
+        assert!(fixed.origin.x.0 + fixed.size.width.0 <= options.origin.x.0);
+        app.press("id:fixed").unwrap();
+        app.wait_for(presses).unwrap();
+    }
+    app.press("id:large").unwrap();
+    app.wait_for("Level: 0").unwrap();
+    app.wait_for_gone("label:Options", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:fixed").unwrap();
+    app.wait_for("Presses: 3").unwrap();
+}
+
+#[component]
+fn KeptModelDemo() -> impl IntoElement {
+    let width = signal(1200.0f32);
+    let level = signal(0u8);
+    let presses = signal(0u32);
+    let resize = move |name: &'static str, size| {
+        nsh_base::button()
+            .test_id(name)
+            .child(name)
+            .on_press(move || width.set(size))
+    };
+    let models = vec![components::ModelGroup {
+        id: "group".into(),
+        label: "Group".into(),
+        models: vec![components::ModelOption {
+            id: "long".into(),
+            label: "A model whose name alone is wider than the whole narrow toolbar row".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }];
+    let tools = components::composer_tools()
+        .measure(true)
+        .keep(true)
+        .on_layout_change(move |event: &components::ComposerToolsEvent| {
+            let components::ComposerToolsEvent::LayoutChange(_, next) = event;
+            level.set(*next as u8);
+        })
+        .child(when(
+            move || level.get() < 1,
+            || view().w(px(120.0)).flex_shrink_0(),
+        ))
+        .child(when(
+            move || level.get() < 2,
+            || view().w(px(120.0)).flex_shrink_0(),
+        ))
+        .child(
+            components::composer_pinned().child(
+                components::model_picker()
+                    .test_id(Some("picker".into()))
+                    .groups(models)
+                    .value(Some("long".into())),
+            ),
+        )
+        .child(
+            components::composer_pinned().child(
+                nsh_base::button()
+                    .test_id("fixed")
+                    .w(px(90.0))
+                    .flex_shrink_0()
+                    .child("Fixed")
+                    .on_press(move || presses.set(presses.get_untracked() + 1)),
+            ),
+        );
+    view()
+        .p_4()
+        .gap_3()
+        .child(resize("small", 460.0))
+        .child(resize("large", 1200.0))
+        .child(
+            view().w(move || px(width.get())).child(
+                components::composer()
+                    .one_line(Some(false))
+                    .child(components::composer_editor())
+                    .child(
+                        components::composer_toolbar()
+                            .child(tools)
+                            .child(components::composer_submit()),
+                    ),
+            ),
+        )
+        .child(text(move || format!("Level: {}", level.get())))
+        .child(text(move || format!("Presses: {}", presses.get())))
+}
+
+#[test]
+fn a_long_model_name_gives_way_to_the_kept_tools_beside_it() {
+    let mut app =
+        start_with::<KeptModelDemo>(Idiom::Desktop, Os::MacOs, ColorScheme::Light, 1280.0, 720.0);
+    app.wait_for("Level: 0").unwrap();
+    let bounds = |app: &mut Headless, id: &str| {
+        app.wait_for(id).unwrap();
+        app.screen().layout(id).unwrap().unwrap().bounds
+    };
+    let full = bounds(&mut app, "id:picker").size.width.0;
+    app.press("id:small").unwrap();
+    app.wait_for("Level: 2").unwrap();
+    app.wait_for("label:Options").unwrap();
+    let picker = bounds(&mut app, "id:picker");
+    let fixed = bounds(&mut app, "id:fixed");
+    let options = bounds(&mut app, "label:Options");
+    assert!(picker.size.width.0 < full && picker.size.width.0 > 90.0);
+    assert!((fixed.size.width.0 - 90.0).abs() < 1.0);
+    assert!(picker.origin.x.0 + picker.size.width.0 <= fixed.origin.x.0);
+    assert!(fixed.origin.x.0 + fixed.size.width.0 <= options.origin.x.0);
+    app.press("id:fixed").unwrap();
+    app.wait_for("Presses: 1").unwrap();
+    app.press("id:large").unwrap();
+    app.wait_for("Level: 0").unwrap();
+    app.wait_for_gone("label:Options", Duration::from_secs(2))
+        .unwrap();
+    assert!((bounds(&mut app, "id:picker").size.width.0 - full).abs() < 1.0);
 }
 
 // 14. Completion: Sparkles mark, Escape dismisses before stopping, Tab accepts even in fence

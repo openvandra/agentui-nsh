@@ -1090,7 +1090,7 @@ pub fn SidebarGroupLabel(
     )
     .otherwise(move || {
         when(props.pressable, move || {
-            nsh_base::button()
+            crate::press::button()
                 .app_class(props.class)
                 .part_test_id(props.test_id)
                 .disabled(props.disabled)
@@ -1275,7 +1275,7 @@ pub fn SidebarGroupAction(
     )
     .otherwise(move || {
         when(props.pressable, move || {
-            nsh_base::button()
+            crate::press::button()
                 .app_class(props.class)
                 .part_test_id(props.test_id)
                 .hit_slop(EdgeInsets::all(px(if is_desktop() { 0.0 } else { 8.0 })))
@@ -1648,7 +1648,7 @@ pub fn SidebarMenuButton(
     )
     .otherwise(move || {
         when(props.pressable, move || {
-            nsh_base::button()
+            crate::press::button()
                 .app_class(props.class)
                 .part_test_id(props.test_id)
                 .on_mouse_enter(move |_: &MouseEvent| {
@@ -2018,7 +2018,7 @@ pub fn SidebarMenuAction(
     )
     .otherwise(move || {
         when(props.pressable, move || {
-            nsh_base::button()
+            crate::press::button()
                 .app_class(props.class)
                 .part_test_id(props.test_id)
                 .hit_slop(EdgeInsets::all(px(if is_desktop() { 0.0 } else { 8.0 })))
@@ -2514,7 +2514,7 @@ pub fn SidebarMenuSubButton(
     )
     .otherwise(move || {
         when(props.pressable, move || {
-            nsh_base::button()
+            crate::press::button()
                 .app_class(props.class)
                 .part_test_id(props.test_id)
                 .disabled(props.disabled)

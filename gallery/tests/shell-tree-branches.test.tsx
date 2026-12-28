@@ -22,9 +22,9 @@ test("Tree Default draws rounded branches outside the rows and retains parent na
   expect(app.count("role:image[Waiting on a reply]")).toBe(1);
   await app.press("role:button[Hide 3 conversations under Review the parser]");
   expect(app.count("role:link[Second opinion]")).toBe(0);
-  expect(app.count("role:link[Review the parser, 3 conversations Needs you]")).toBe(1);
+  expect(app.count("role:link[Review the parser, 3 conversations Running]")).toBe(1);
   expect(app.accessibility("role:button[Show 3 conversations under Review the parser]")?.expanded).toBe(false);
-  await app.press("role:link[Review the parser, 3 conversations Needs you]");
+  await app.press("role:link[Review the parser, 3 conversations Running]");
   expect(app.texts()).toContain("#/c/parent");
   await app.press("role:button[Show 3 conversations under Review the parser]");
   expect(app.count("role:link[Second opinion]")).toBe(1);

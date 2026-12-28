@@ -119,6 +119,7 @@ pub fn AccordionTrigger(props: AccordionTriggerProps) -> impl IntoElement {
     let open = use_context::<AccordionOpen>().map(|o| o.0);
     nsh_base::accordion_header().flex_row().child(
         nsh_base::accordion_trigger()
+            .when(open.is_some(), crate::press::choice)
             .part_test_id(props.test_id)
             .accessibility_label(props.accessibility_label)
             .relative()

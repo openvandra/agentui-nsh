@@ -158,7 +158,7 @@ pub fn UserMessage(props: UserMessageProps, cx: Scope<UserMessageEvent>) -> impl
         }
     };
     let row = move || {
-        nsh_base::button()
+        crate::press::button()
             .expanded(move || Some(open.get()))
             .accessibility_controls(move || open.get().then_some(parts))
             .accessibility_label(move || {
@@ -654,7 +654,7 @@ fn fold_button(
     labels: Prop<UserMessageTextLabels>,
     toggle: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
-    nsh_base::button()
+    crate::press::button()
         .expanded(move || Some(open.get()))
         .hit_slop(EdgeInsets::all(px(10.0)))
         .on_press(toggle)
@@ -906,9 +906,13 @@ pub fn MessageMention(
         })
     };
     when(props.pressable, move || {
-        raised_chip(nsh_base::button())
+        raised_chip(crate::press::button())
             .accessibility_label(props.label)
-            .hit_slop(EdgeInsets::all(px(8.0)))
+            // The paragraph's user-select reaches even the text in a button.
+            // Hit the chip itself on desktop. This keeps its label in copied
+            // selections and leaves adjacent characters to the paragraph.
+            .when(is_desktop(), |b| b.pointer_events(PointerEvents::BoxOnly))
+            .when(!is_desktop(), |b| b.hit_slop(EdgeInsets::all(px(8.0))))
             .on_press(move || cx.emit(MessageMentionEvent::Press))
             .hover(|s| {
                 s.style_with(|s| {

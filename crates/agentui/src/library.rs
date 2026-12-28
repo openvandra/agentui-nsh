@@ -5,6 +5,7 @@
 //! TSX apps import the same components from `agentui/native`, which the
 //! gallery uses to run the TSX library's tests against them.
 
+pub mod activity_divider;
 pub mod answer;
 pub mod chart;
 pub mod components;
@@ -356,6 +357,7 @@ pub fn register(registry: &mut Registry) {
         .register::<ui::TraceIcon>()
         .register::<ui::TraceLine>()
         .register::<ui::TraceTitle>()
+        .register::<components::A2uiSurface>()
         .register::<components::AgentApp>()
         .register::<components::AgentAppAreaSidebar>()
         .register::<components::AgentAppColumn>()
@@ -515,6 +517,7 @@ pub fn register(registry: &mut Registry) {
         .register::<components::MediaGalleryProvider>()
         .register::<components::MediaViewer>()
         .register::<components::MessageCommand>()
+        .register::<activity_divider::ActivityDivider>()
         .register::<components::MessageDivider>()
         .register::<components::MessageDividerAction>()
         .register::<components::MessageError>()

@@ -1190,7 +1190,7 @@ pub fn ComposerVoice(props: ComposerVoiceProps, cx: Scope<ComposerVoiceEvent>) -
     let space_press = stored(None::<(u64, bool, Option<Spawned<()>>)>);
     let space_seq = stored(0u64);
     let make_mic = move |with_tooltip: bool| {
-        let b = nsh_base::button()
+        let b = crate::press::button()
             .test_id(&c.id("microphone"))
             .accessibility_label(move || Some(labels().record))
             .accessibility_description(move || {
@@ -1395,7 +1395,7 @@ pub fn ComposerVoice(props: ComposerVoiceProps, cx: Scope<ComposerVoiceEvent>) -
                     }
                 })
                 .trigger(
-                    nsh_base::button()
+                    crate::press::button()
                         .element_ref(&trigger)
                         .test_id(&c.id("inputs"))
                         .accessibility_label(move || Some(labels().input))

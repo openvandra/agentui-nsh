@@ -637,7 +637,7 @@ const SEARCH: &str = "flex-1 min-w-0 h-full text-(length:--text-2sm) leading-(--
 const EFFORT_THUMB: &str =
     "size-4 shrink-0 rounded-full bg-white shadow-float ring-ring/50 focus-visible:ring-3";
 const LIST: &str = "max-h-80 py-1";
-const ITEM: &str = "relative mx-1 min-h-8 flex-col justify-center rounded-(--radius-md) px-2 py-1 text-(length:--text-2sm) leading-(--leading-2sm) disabled:opacity-50 focus:bg-muted focus:text-foreground group";
+const ITEM: &str = "cursor-pointer disabled:cursor-default relative mx-1 min-h-8 flex-col justify-center rounded-(--radius-md) px-2 py-1 text-(length:--text-2sm) leading-(--leading-2sm) disabled:opacity-50 focus:bg-muted focus:text-foreground group";
 const GROUP: &str =
     "mx-1 text-(length:--text-2xs) leading-(--leading-2xs) font-medium text-muted-foreground";
 const SEPARATOR: &str = "my-1 h-px bg-border";
@@ -646,7 +646,7 @@ const SEPARATOR: &str = "my-1 h-px bg-border";
 const SELECT_POPUP_CLASS: &str = "min-w-36 flex-col overflow-hidden rounded-(--radius-lg) bg-popover text-popover-foreground shadow-md";
 
 /// agentui's SelectItem's classes (the crate's Select's).
-const SELECT_ITEM_CLASS: &str = "items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50";
+const SELECT_ITEM_CLASS: &str = "cursor-pointer disabled:cursor-default items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50";
 
 /// agentui's `modelBadge`: a hairline tag, small and grey.
 const BADGE: &str = "shrink-0 rounded-sm px-1 text-(length:--text-2xs) leading-4 text-subtle-foreground border border-border";
@@ -2051,6 +2051,36 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
             _ => {}
         }
     });
+    // Let the model keep its natural width while the toolbar decides what
+    // to fold. Try the full label again when its neighbours fold away.
+    let tools = use_context::<super::composer::KeptTools>()
+        .filter(|_| use_context::<super::composer::Pinned>().is_some());
+    let compact_at = signal(None::<(u8, f32)>);
+    if let Some(tools) = tools {
+        if let Some(pinned) = use_context::<super::composer::PinnedShrinks>() {
+            pinned.0.set(true);
+            cleanup(move || {
+                pinned.0.try_set(false);
+            });
+        }
+        effect(move || {
+            let (room, own) = (tools.room.get(), tools.own.get());
+            let level = tools.level.get_untracked();
+            // What another level needed says nothing about this one.
+            match compact_at.get_untracked().filter(|(at, _)| *at == level) {
+                Some((_, need)) if room >= need + 1.0 => compact_at.set(None),
+                None if room > 0.0 && own > room + 1.0 => compact_at.set(Some((level, own))),
+                _ => {}
+            }
+        });
+    }
+    let compact = move || {
+        tools.is_some_and(|t| {
+            let level = t.level.get();
+            level == 2 || compact_at.get().is_some_and(|(at, _)| at == level)
+        })
+    };
+    let lead_words = move || !compact() && props.lead.with(Option::is_some);
     // agentui's trigger is `w-fit`: a pill hugs its words; a field, or a
     // trigger given classes (agentui's `className` on it), fills.
     let field = props.field;
@@ -2058,6 +2088,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
     view()
         .min_w_0()
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
+        .style_when(move || tools.is_some(), |s| s.flex_shrink(1.0))
         .style_with(move |s| {
             if field.get() || class.with(Option::is_some) {
                 s
@@ -2084,13 +2115,9 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                         .class(props.class)
                         .tooltip(tooltip)
                         .accessibility_label(move || Some((mp.labels().trigger)(shown())))
-                        // agentui's `triggerLead`: never cut short, what is
-                        // after it is; set apart by a dot in grey.
+                        // Keep the mark when the words give way to the model.
                         .child(when(
-                            move || {
-                                props.lead.with(Option::is_some)
-                                    || props.lead_icon.with(Option::is_some)
-                            },
+                            move || lead_words() || props.lead_icon.with(Option::is_some),
                             move || {
                                 view()
                                     .test_id("model-picker:trigger-lead")
@@ -2105,19 +2132,15 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                                             .get()
                                             .map(|r| r.render("lead", "lead".into()))
                                     }))
-                                    .child(when(
-                                        move || props.lead.with(Option::is_some),
-                                        move || {
-                                            text(move || props.lead.get().unwrap_or_default())
-                                                .whitespace_nowrap()
-                                        },
-                                    ))
+                                    .child(when(lead_words, move || {
+                                        text(move || props.lead.get().unwrap_or_default())
+                                            .whitespace_nowrap()
+                                    }))
                             },
                         ))
-                        .child(when(
-                            move || props.lead.with(Option::is_some),
-                            move || text("·").flex_shrink_0().style_with(muted_dot),
-                        ))
+                        .child(when(lead_words, move || {
+                            text("·").flex_shrink_0().style_with(muted_dot)
+                        }))
                         .child(when(
                             move || unavailable() && !unset_chosen(),
                             || glyph_stroked(|| IconName::Alert02, None, "2").size_3p5(),
@@ -2146,6 +2169,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                             move || {
                                 !unavailable()
                                     && !unset_chosen()
+                                    && !compact()
                                     && props.show_group.get()
                                     && group_of().is_some()
                                     && dropped.get().is_none()
@@ -2205,6 +2229,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                             move || {
                                 !unavailable()
                                     && !unset_chosen()
+                                    && !compact()
                                     && chosen.get().and_then(|m| m.badge).is_some()
                             },
                             move || {
@@ -2216,6 +2241,7 @@ pub fn ModelPicker(props: ModelPickerProps, cx: Scope<ModelPickerEvent>) -> impl
                             move || {
                                 !unavailable()
                                     && !unset_chosen()
+                                    && !compact()
                                     && show_effort()
                                     && current_effort().is_some()
                             },
@@ -2595,6 +2621,7 @@ fn ModelPickerBody() -> impl IntoElement {
                                 let chosen = computed(move || mp.place().as_ref() == Some(&id2));
                                 let chosen = move || chosen.get();
                                 view()
+                                    .cursor_pointer()
                                     .role(AccessibilityRole::Button)
                                     .focusable(true)
                                     .optional_label(move || Some(pl.with(|pl| pl.label.clone())))
@@ -2887,6 +2914,7 @@ fn ModelPickerBody() -> impl IntoElement {
         let open3 = open.clone();
         let open4 = open.clone();
         row(view())
+            .cursor_pointer()
             .role(AccessibilityRole::Button)
             .focusable(true)
             .focus_visible(crate::style::focus_ring_only)
@@ -3380,6 +3408,13 @@ fn ModelPickerBody() -> impl IntoElement {
     let cmd_focused = signal(false);
     within.on_focus_in(move || cmd_focused.set(true));
     within.on_focus_out(move || cmd_focused.set(false));
+    crate::text_input::track_focus(move || {
+        cmd_focused.get()
+            && !rail_focused.get()
+            && !foot_focused.get()
+            && !flat.get()
+            && mp.group_page().is_none()
+    });
     let keys = KeyOptions {
         when: nsh_core::keymap::When::Always,
         over_focused: nsh_core::keymap::OverFocused::Always,
@@ -3713,6 +3748,7 @@ fn scope_rail(mp: Mp) -> impl IntoElement {
                 let chosen = computed(move || mp.scope().as_ref() == Some(&i1));
                 view()
                     .element_ref(&r)
+                    .cursor_pointer()
                     .role(AccessibilityRole::Tab)
                     .optional_label(move || Some(s.with(|s| s.label.clone())))
                     .accessibility_state(move || AccessibilityState {
@@ -3975,6 +4011,7 @@ fn pane_thinking_shown(mp: Mp) -> bool {
 /// agentui's `customInput` field: another model's id, Return or its button
 /// giving it (`CustomModel`); its keys its own (`focused` says so).
 fn custom_field(mp: Mp, focused: Signal<bool>) -> impl IntoElement {
+    crate::text_input::track_focus(move || focused.get());
     // agentui's `submitTyped`: where it was typed, then Done (on a touch
     // page, with this id for the model), then the id.
     let submit = move || {
@@ -4025,8 +4062,14 @@ fn custom_field(mp: Mp, focused: Signal<bool>) -> impl IntoElement {
                         .px_2()
                         .outline_none()
                         .style_with(|s| {
-                            s.text_size(px(number::text_2sm()))
-                                .line_height(LineHeight::Points(px(number::leading_2sm())))
+                            let s = s
+                                .text_size(px(number::text_2sm()))
+                                .line_height(LineHeight::Points(px(number::leading_2sm())));
+                            if os() == nsh_core::platform::Os::Android {
+                                s.placeholder_color(color::muted_foreground())
+                            } else {
+                                s
+                            }
                         }),
                 )
                 .child(
@@ -4282,6 +4325,7 @@ fn touch_groups(mp: Mp) -> impl IntoElement {
                             .items_center()
                             .gap_2()
                             .accessible(folds)
+                            .when(folds, |v| v.cursor_pointer())
                             .role(if folds {
                                 AccessibilityRole::Button
                             } else {
@@ -4356,6 +4400,7 @@ fn touch_groups(mp: Mp) -> impl IntoElement {
                                         .flatten();
                                     let has_end = end.is_some();
                                     view()
+                                        .cursor_pointer()
                                         .role(AccessibilityRole::Button)
                                         .focusable(true)
                                         .optional_label(Some(e.label.clone()))
@@ -4938,6 +4983,7 @@ fn effort_steps(mp: Mp, model: Memo<Option<ModelOption>>) -> impl IntoElement {
                                 == Some(e.with(|e| e.value.clone()))
                         });
                         view()
+                            .cursor_pointer()
                             .role(AccessibilityRole::Radio)
                             .focusable(move || checked.get())
                             .optional_label(move || {

@@ -403,7 +403,12 @@ pub(super) fn text_chip(cx: &NodeViewCx, id: String) -> View {
         }
     };
     let enter = target.clone();
+    let composer = use_context::<ComposerCx>();
     frame
+        .style_when(
+            move || !composer.is_some_and(|c| c.disabled.get()),
+            |s| s.cursor_pointer(),
+        )
         .element_ref(&cards.frame_ref(&id))
         .on_press(move || {
             if let Some(pos) = get_pos() {
@@ -759,7 +764,7 @@ fn card_action(
     press: impl Fn() + 'static,
 ) -> AnyElement {
     let words = label.clone();
-    let b = nsh_base::button()
+    let b = crate::press::button()
         .accessibility_label(move || Some(label.clone()))
         .focusable(false)
         .relative()

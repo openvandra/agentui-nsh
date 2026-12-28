@@ -435,6 +435,9 @@
       }
     },
     "@base-ui/react/radio#Radio.Indicator": {
+      "classes": {
+        "size-4": "w-full h-full"
+      },
       "rust": "view()",
       "showWhen": "checked"
     },
@@ -828,6 +831,9 @@
       "methods": "crate::text_input::TextInputMethods"
     },
     "#host#label": {
+      "classes": {
+        "leading-none": ""
+      },
       "rust": "view()",
       "label": true
     },

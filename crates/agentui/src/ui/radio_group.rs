@@ -107,6 +107,7 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> impl IntoElement {
     );
     crate::label::report_checked(move || checked.get());
     nsh_base::radio()
+        .when(group.is_some(), crate::press::choice)
         .disabled(move || {
             props.disabled.get() || group.is_some_and(|g| g.disabled.is_some_and(|d| d.get()))
         })
@@ -156,7 +157,8 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> impl IntoElement {
             move || {
                 view()
                     .flex_row()
-                    .size_4()
+                    .w_full()
+                    .h_full()
                     .items_center()
                     .justify_center()
                     .child(

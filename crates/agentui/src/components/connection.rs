@@ -567,12 +567,11 @@ pub fn ConnectionListItem(
     cx: Scope<ConnectionListItemEvent>,
 ) -> impl IntoElement {
     view().min_w_0().child(
-        nsh_base::button()
+        crate::press::button()
             .selected(move || props.selected.get())
             .on_press(move || cx.emit(ConnectionListItemEvent::Select))
             .w_full()
             .min_w_0()
-            .cursor_pointer()
             .gap_0p5()
             .px_2()
             .py_2()

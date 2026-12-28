@@ -1852,6 +1852,7 @@ fn player_item(
                                 .absolute()
                                 .inset_0()
                                 .accessible(false)
+                                .cursor_pointer()
                                 .on_press(move || media.toggle()),
                         )
                         .child(media::captions_overlay(media, captions, 52.0))

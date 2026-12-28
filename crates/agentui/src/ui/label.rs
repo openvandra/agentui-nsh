@@ -23,6 +23,7 @@ pub fn Label(props: LabelProps) -> impl IntoElement {
     let label = crate::label::label(move || props.html_for.get(), move || props.text.get());
     view()
         .focusable(false)
+        .style_when(move || label.actionable(), |s| s.cursor_pointer())
         .on_press(move || label.activate())
         .disabled(move || label.disabled())
         .flex_row()
@@ -33,8 +34,7 @@ pub fn Label(props: LabelProps) -> impl IntoElement {
             let s = s
                 .text_color(color::foreground())
                 .text_size(px(number::text_sm()))
-                .line_height(LineHeight::Points(px(number::leading_sm())))
-                .line_height(LineHeight::Multiple(1.0));
+                .line_height(LineHeight::Points(px(number::leading_sm())));
             if label.disabled() {
                 s.pointer_events(PointerEvents::None)
                     .opacity(0.5)

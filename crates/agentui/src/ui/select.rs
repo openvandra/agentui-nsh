@@ -15,10 +15,10 @@ use crate::{
 const SELECT_POPUP_CLASS: &str = "min-w-36 flex-col overflow-hidden rounded-(--radius-lg) bg-popover text-popover-foreground shadow-md";
 
 /// Each row's classes (agentui's SelectItem's).
-const SELECT_ITEM_CLASS: &str = "items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50";
+const SELECT_ITEM_CLASS: &str = "cursor-pointer disabled:cursor-default items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50";
 
 /// Each row's classes (agentui's SelectItem's). On a phone.
-const SELECT_ITEM_CLASS_PHONE: &str = "items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 min-h-11";
+const SELECT_ITEM_CLASS_PHONE: &str = "cursor-pointer disabled:cursor-default items-center gap-2 min-h-8 rounded-(--radius-md) py-1 pr-8 pl-2 text-(length:--text-sm) leading-(--leading-sm) focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 min-h-11";
 
 /// A Select's `size`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PropEnum)]
@@ -120,6 +120,8 @@ pub fn Select(props: SelectProps, cx: Scope<SelectEvent>) -> impl IntoElement {
         )))
         .trigger(
             view()
+                .cursor_pointer()
+                .disabled_style(|s| s.cursor(nsh_core::Cursor::NotAllowed))
                 .element_ref(&trigger)
                 .style_with(move |s| {
                     let s = s

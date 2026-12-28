@@ -2960,6 +2960,7 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
     }
     .provide();
     if let Some(t) = cxv.takeover {
+        t.editor_focused.replace(Some(cxv.editor_focused));
         t.focus.replace(Some(Rc::new(move || {
             if !cxv.editor_focused.get_untracked() {
                 cxv.focus();
@@ -3175,11 +3176,17 @@ fn tools_sheet(
     render_tool_content: Prop<Option<Renderer<SharedString>>>,
     cx: Scope<ComposerEvent>,
 ) -> impl IntoElement {
+    fn words(value: SharedString) -> impl IntoElement {
+        text(value).style_when(
+            || idiom() == Idiom::Desktop,
+            |s| s.min_w_0().flex_shrink(1.0).truncate(),
+        )
+    }
     let row = |label: SharedString,
                icon: Option<IconName>,
                value: Option<SharedString>,
                value_icon: Option<IconName>| {
-        let r = nsh_base::button()
+        let r = crate::press::button()
             .flex_row()
             .h(px(52.0))
             .w_full()
@@ -3199,6 +3206,7 @@ fn tools_sheet(
             Some(icon) => r.child(
                 glyph_stroked(move || icon, None, "2")
                     .size(px(20.0))
+                    .flex_shrink_0()
                     .text_color(color::muted_foreground),
             ),
             None if value.is_some() => r.child(view().size_5().flex_shrink_0()),
@@ -3210,6 +3218,7 @@ fn tools_sheet(
                 view()
                     .flex_row()
                     .flex_shrink_0()
+                    .style_when(|| idiom() == Idiom::Desktop, |s| s.max_w(relative(0.65)))
                     .items_center()
                     .gap_1()
                     .text_size(px(crate::theme::number::text_sm()))
@@ -3221,11 +3230,16 @@ fn tools_sheet(
                                 Some(crate::ui::icon::IconTone::Muted),
                                 "2",
                             )
-                            .size_4(),
+                            .size_4()
+                            .flex_shrink_0(),
                         )
                     })
-                    .child(text(v))
-                    .child(glyph_stroked(|| IconName::ArrowRight01, None, "2").size(px(14.0))),
+                    .child(words(v))
+                    .child(
+                        glyph_stroked(|| IconName::ArrowRight01, None, "2")
+                            .size(px(14.0))
+                            .flex_shrink_0(),
+                    ),
             ),
             None => r,
         }
@@ -4008,6 +4022,11 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
                 .content
                 .map(|c| c.replace("leading-6", "leading-7").into());
         }
+        if composer.disabled.get() {
+            classes.content = classes
+                .content
+                .map(|c| format!("{c} cursor-default").into());
+        }
         classes
     };
     let on_select = {
@@ -4037,6 +4056,10 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
             }
         })
         .test_id(&composer.id("editor"))
+        .style_when(
+            move || !composer.disabled.get(),
+            |s| s.cursor(nsh_core::Cursor::Text),
+        )
         // The live words of a take, or the preview, show in its place.
         .accessibility_elements_hidden(hidden)
         .style_when(hidden, |s| s.hidden())
@@ -4594,7 +4617,7 @@ impl SuggestList {
                             let Some(last) = self.path.with(|p| p.last().cloned()) else {
                                 return view().hidden().into_element();
                             };
-                            nsh_base::button()
+                            crate::press::button()
                                 .accessibility_label(format!("Back to {}", last.label))
                                 .min_h_8()
                                 .py_1()
@@ -4692,7 +4715,7 @@ impl SuggestList {
                                                 ),
                                         )
                                         .child(
-                                            nsh_base::button()
+                                            crate::press::button()
                                                 .role(AccessibilityRole::Option)
                                                 .accessibility_label(move || item().label)
                                                 .accessibility_description(move || {
@@ -4983,6 +5006,7 @@ pub fn ComposerToolbar(props: ComposerToolbarProps) -> impl IntoElement {
             move || composer.folded.get() && !composer.compact.get() && !composer.voice.active(),
             move || {
                 tool_button(Some(composer))
+                    .element_ref(&composer.sheet_trigger)
                     .accessibility_label(move || Some(composer.labels.get().options))
                     .disabled(composer.disabled)
                     .test_id(&composer.id("options"))
@@ -5001,7 +5025,8 @@ pub fn ComposerToolbar(props: ComposerToolbarProps) -> impl IntoElement {
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct ComposerToolsProps {
     /// Kept where the toolbar folds (the add button): out of sight only
-    /// while compact (port-only).
+    /// while compact (port-only). With `measure`, keep the row for pinned
+    /// children and let nested tools fold independently.
     #[prop(default)]
     pub keep: Prop<bool>,
     /// A row the composer measures to fold (the TSX library's
@@ -5022,6 +5047,13 @@ pub enum ComposerToolsEvent {
     LayoutChange(f64, f64),
 }
 
+// A select opened from the sheet needs a visible anchor after the sheet closes.
+#[derive(Clone, Copy)]
+pub(super) struct FoldedTrigger {
+    pub(super) hidden: Memo<bool>,
+    pub(super) button: ElementRef,
+}
+
 /// The toolbar's tools that a compact composer folds into its sheet
 /// (port-only: agentui hides a compact toolbar's children but those it
 /// keeps, `[&>*:not([data-line-keep])]:hidden`, which TSX tools cannot
@@ -5031,22 +5063,46 @@ pub fn ComposerTools(props: ComposerToolsProps, cx: Scope<ComposerToolsEvent>) -
     let composer = composer_cx();
     let phone = idiom() == Idiom::Phone;
     if untracked(|| props.measure.get()) {
-        return measured_tools(composer, props.children, cx).into_element();
+        let keep = untracked(|| props.keep.get());
+        return measured_tools(composer, props.children, keep, cx).into_element();
     }
-    let hidden = move || {
+    let hidden = computed(move || {
         composer.compact.get()
             || composer.voice.active()
             || (composer.folded.get() && !props.keep.get())
-    };
+    });
+    provide_context(FoldedTrigger {
+        hidden,
+        button: composer.sheet_trigger,
+    });
+    let desktop = is_desktop();
     view()
         .flex_row()
         .items_center()
         .min_w_0()
         .gap(px(if phone { 0.0 } else { 2.0 }))
-        .accessibility_elements_hidden(hidden)
-        .style_when(hidden, |s| s.hidden())
+        .accessibility_elements_hidden(move || hidden.get())
+        // A desktop overlay loses its host under display:none even when
+        // anchored to Options. Hide the row outside the measured flow.
+        .style_when(
+            move || hidden.get(),
+            move |s| {
+                if desktop {
+                    s.absolute().size_0().invisible().overflow_hidden()
+                } else {
+                    s.hidden()
+                }
+            },
+        )
         .child(props.children)
         .into_element()
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct KeptTools {
+    pub(super) room: Signal<f32>,
+    pub(super) own: Signal<f32>,
+    pub(super) level: Signal<u8>,
 }
 
 /// A row of tools measured to fold (agentui's `useToolbarFold`, the TSX
@@ -5057,6 +5113,7 @@ pub fn ComposerTools(props: ComposerToolsProps, cx: Scope<ComposerToolsEvent>) -
 fn measured_tools(
     composer: ComposerCx,
     children: Prop<Children>,
+    keep: bool,
     cx: Scope<ComposerToolsEvent>,
 ) -> impl IntoElement {
     composer.measured.set(true);
@@ -5066,6 +5123,13 @@ fn measured_tools(
     });
     let room = signal(0.0f32);
     let own = signal(0.0f32);
+    if keep {
+        provide_context(KeptTools {
+            room,
+            own,
+            level: composer.fold_level,
+        });
+    }
     let needs: Stored<Vec<f32>> = stored(Vec::new());
     // Checked once the row is quiet: a step taken (or the composer's width
     // changed), the app's tools answer it through JS and lay out again
@@ -5112,19 +5176,45 @@ fn measured_tools(
             f64::from(level),
         ));
     });
-    let hidden = move || composer.compact.get() || composer.voice.active();
+    let hidden = computed(move || composer.compact.get() || composer.voice.active());
+    provide_context(FoldedTrigger {
+        hidden,
+        button: composer.sheet_trigger,
+    });
+    let desktop = is_desktop();
     view()
         .flex_1()
         .min_w_0()
-        .accessibility_elements_hidden(hidden)
-        .style_when(hidden, |s| s.hidden())
+        // Clip at the available room but measure the children's intrinsic
+        // width while a group can still fold.
+        .style_when(move || keep, |s| s.flex_row().overflow_hidden())
+        .accessibility_elements_hidden(move || hidden.get())
+        // As ComposerTools: a desktop overlay needs its host laid out.
+        .style_when(
+            move || hidden.get(),
+            move |s| {
+                if desktop {
+                    s.absolute().size_0().invisible().overflow_hidden()
+                } else {
+                    s.hidden()
+                }
+            },
+        )
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap_2()
-                .flex_shrink_0()
+                .gap(px(if keep { 2.0 } else { 8.0 }))
+                // Nothing is left to fold at the last step: what can
+                // truncate gives way to the tools that stay.
+                .style_with(move |s| {
+                    if keep && composer.fold_level.get() == 2 {
+                        s.flex_shrink(1.0).min_w_0()
+                    } else {
+                        s.flex_shrink_0()
+                    }
+                })
                 .self_start()
                 .on_layout(move |b: &Bounds<Points>| own.set(b.size.width.0))
                 .child(children),
@@ -5133,6 +5223,11 @@ fn measured_tools(
 
 #[derive(Clone, Copy)]
 pub(super) struct Pinned(pub(super) Memo<bool>);
+
+/// Set by a tool that can truncate, for its [`ComposerPinned`] to shrink with
+/// it; fixed tools keep the width they need.
+#[derive(Clone, Copy)]
+pub(super) struct PinnedShrinks(pub(super) Signal<bool>);
 
 /// The props of [`ComposerPinned`].
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -5148,12 +5243,15 @@ pub struct ComposerPinnedProps {
 pub fn ComposerPinned(props: ComposerPinnedProps) -> impl IntoElement {
     let composer = composer_cx();
     provide_context(Pinned(composer.line));
+    let shrinks = signal(false);
+    provide_context(PinnedShrinks(shrinks));
     let phone = idiom() == Idiom::Phone;
     let hidden = move || composer.line.get() || composer.voice.active();
     view()
         .flex_row()
         .items_center()
         .min_w_0()
+        .style_when(move || shrinks.get(), |s| s.flex_shrink(1.0))
         .gap(px(if phone { 0.0 } else { 2.0 }))
         .accessibility_elements_hidden(hidden)
         .style_when(hidden, |s| s.hidden())
@@ -5243,7 +5341,9 @@ pub fn ComposerSpacer(_props: ComposerSpacerProps) -> impl IntoElement {
             .self_stretch()
             .focusable(false)
             .pointer_events(move || {
-                if composer.line.get() {
+                // On Android only the caret has a hit box in an empty editor.
+                // Keep the gap tappable until focus expands the editor.
+                if composer.line.get() && os() != nsh_core::platform::Os::Android {
                     PointerEvents::None
                 } else {
                     PointerEvents::Auto

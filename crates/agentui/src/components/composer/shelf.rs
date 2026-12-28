@@ -255,7 +255,7 @@ pub fn ComposerShelfTab(
         .size(ComposerShelfSize::Content)
         .test_id(Some(id))
         .child(
-            nsh_base::button()
+            crate::press::button()
                 .accessibility_label(a11y_label)
                 .on_press(move || cx.emit(ComposerShelfTabEvent::Press))
                 .h_7()

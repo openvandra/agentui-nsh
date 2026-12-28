@@ -5,9 +5,48 @@
 //!
 //! The generated components make it; apps call it through their ref.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use nsh_core::prelude::*;
+
+/// How many text inputs across the app currently hold keyboard focus.
+#[derive(Clone, Default)]
+struct FocusedInputs(usize);
+
+/// Updates the active text-input focus count on a focus transition.
+pub(crate) fn set_focused(on: bool) {
+    global::<FocusedInputs>().update(|f| f.0 = if on { f.0 + 1 } else { f.0.saturating_sub(1) });
+}
+
+/// Whether any text input currently holds keyboard focus.
+pub(crate) fn any_focused() -> bool {
+    untracked(|| global::<FocusedInputs>().with(|f| f.0 > 0))
+}
+
+/// Tracks a text input's focus state in the global active-input counter.
+pub(crate) fn track_focus(focused: impl Fn() -> bool + 'static) {
+    let held = Rc::new(Cell::new(false));
+    let now = held.clone();
+    effect(move || {
+        let on = focused();
+        if now.replace(on) != on {
+            set_focused(on);
+        }
+    });
+    cleanup(move || {
+        if held.get() {
+            set_focused(false);
+        }
+    });
+}
+
+pub(crate) fn tracked_input() -> nsh_core::element::Input {
+    let focused = signal(false);
+    track_focus(move || focused.get());
+    nsh_core::element::input()
+        .on_focus(move || focused.set(true))
+        .on_blur(move || focused.set(false))
+}
 
 /// Backing target of a [`TextInputMethods`] handle.
 #[derive(Clone)]
@@ -63,6 +102,7 @@ impl TextInputMethods {
     /// The methods of `field`, whose focus `focused` follows; `clear`
     /// empties its text. Also fills any enclosing [`TextInputSlot`].
     pub fn new(field: ElementRef, focused: Signal<bool>, clear: impl Fn() + 'static) -> Self {
+        track_focus(move || focused.get());
         let target = TextInputTarget {
             field,
             focused,

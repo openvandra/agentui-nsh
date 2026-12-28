@@ -482,7 +482,7 @@ fn context_pill() -> &'static str {
 }
 
 /// agentui's ComboboxItem's classes (`indicator="check"`).
-const ITEM_CLASS: &str = "relative w-full justify-center min-h-8 rounded-md py-1 pr-8 pl-2 text-sm focus:bg-accent focus:text-accent-foreground disabled:opacity-50 group";
+const ITEM_CLASS: &str = "cursor-pointer disabled:cursor-default relative w-full justify-center min-h-8 rounded-md py-1 pr-8 pl-2 text-sm focus:bg-accent focus:text-accent-foreground disabled:opacity-50 group";
 /// agentui's ComboboxLabel's, with the heading's icon beside it.
 const GROUP_CLASS: &str = "flex-row items-center gap-1 px-2 py-1 text-xs text-muted-foreground";
 /// agentui's ComboboxSeparator's.
@@ -710,8 +710,13 @@ pub fn ProjectPicker(props: ProjectPickerProps, cx: Scope<ProjectPickerEvent>) -
         })
     });
 
+    let search = element_ref();
+    let focused = signal(false);
+    search.on_focus_in(move || focused.set(true));
+    search.on_focus_out(move || focused.set(false));
     let open_own = signal(false);
     let open = computed(move || props.open.get().unwrap_or_else(|| open_own.get()));
+    crate::text_input::track_focus(move || open.get() && focused.get());
     let set_open = move |next: bool| {
         if open.get_untracked() != next {
             open_own.set(next);
@@ -943,7 +948,7 @@ pub fn ProjectPicker(props: ProjectPickerProps, cx: Scope<ProjectPickerEvent>) -
                         .border_t_1()
                         .app_class(Some(SharedString::from("border-border")))
                         .child(
-                            nsh_base::button()
+                            crate::press::button()
                                 .app_class(Some(SharedString::from(
                                     "w-full flex-row items-center gap-2 min-h-8 rounded-md py-1 pr-8 pl-2 text-sm hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent disabled:opacity-50",
                                 )))
@@ -1075,6 +1080,7 @@ pub fn ProjectPicker(props: ProjectPickerProps, cx: Scope<ProjectPickerEvent>) -
         .trigger(trigger())
         .child(
             nsh_base::command()
+                .element_ref(&search)
                 .items(move || rows.get())
                 .filterable(false)
                 .query(move || Some(query.get()))

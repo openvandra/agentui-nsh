@@ -3,7 +3,7 @@
 //! kept; a bar over it says what waits, with "Chat instead" (the request
 //! set aside, the composer back) and Stop. A request that comes while the
 //! user types waits for a pause (`hold_while_typing`), the bar saying so;
-//! as it shows it takes the focus, and as it goes the text takes it back.
+//! it exchanges focus with the composer unless another field is being edited.
 // tsx2rs-override: src/components/composer.tsx#ComposerTakeover
 // source-sha256: 04294095c8fffd4d6cc961ba9b75519919a8395006fffba25f70443ffdd1ea99
 // source-rev: 00d0a93
@@ -21,9 +21,16 @@ pub(super) struct TakeoverCx {
     pub(super) release: Stored<Rc<dyn Fn(bool)>>,
     /// The composer's focus, for when the request goes.
     pub(super) focus: Stored<Option<Rc<dyn Fn()>>>,
+    pub(super) editor_focused: Stored<Option<Signal<bool>>>,
 }
 
 impl TakeoverCx {
+    fn editing_elsewhere(self) -> bool {
+        let editor = self.editor_focused.with(|s| *s);
+        crate::text_input::any_focused()
+            && untracked(|| editor.and_then(|s| s.try_get())) != Some(true)
+    }
+
     pub(super) fn typed(self) {
         let f = self.typed.with(|f| f.clone());
         f();
@@ -173,6 +180,7 @@ pub fn ComposerTakeover(
         }) as Rc<dyn Fn()>),
         release: stored(Rc::new(release) as Rc<dyn Fn(bool)>),
         focus: stored(None),
+        editor_focused: stored(None),
     };
     provide_context(t);
     cx.methods(ComposerTakeoverMethods { cx: t });
@@ -185,7 +193,7 @@ pub fn ComposerTakeover(
         }
         was_pending.replace(now);
     });
-    // Shown, it takes the focus; gone, the text has it again.
+    // Focus may change between the visibility update and the next frame.
     let was_visible = stored(false);
     let was_id = stored(None::<SharedString>);
     effect(move || {
@@ -195,7 +203,7 @@ pub fn ComposerTakeover(
         if changed {
             if now && !by_blur.with(|b| *b) {
                 request_animation_frame(move |_| {
-                    if visible.get_untracked() {
+                    if visible.get_untracked() && !t.editing_elsewhere() {
                         if untracked(|| props.focuses_request.get()) {
                             area.focus();
                         }
@@ -204,7 +212,7 @@ pub fn ComposerTakeover(
                 });
             } else if !now {
                 request_animation_frame(move |_| {
-                    if visible.get_untracked() {
+                    if visible.get_untracked() || t.editing_elsewhere() {
                         return;
                     }
                     match t.focus.with(|f| f.clone()) {
@@ -226,6 +234,8 @@ pub fn ComposerTakeover(
     };
     view()
         .min_w_0()
+        .min_h_0()
+        .flex_shrink(1.0)
         .flex_col()
         .gap_2()
         .on(EventKind::FocusOut, move |_: &EventPayload| {
@@ -239,6 +249,7 @@ pub fn ComposerTakeover(
             move || {
                 view()
                     .flex_row()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_1()
                     .ps_3()
@@ -297,6 +308,8 @@ pub fn ComposerTakeover(
                 .element_ref(&area)
                 .focusable(true)
                 .min_w_0()
+                .min_h_0()
+                .flex_shrink(1.0)
                 .style_when(move || !visible.get(), |s| s.hidden())
                 .child(crate::node::place(
                     props.request,

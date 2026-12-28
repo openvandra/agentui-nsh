@@ -29,6 +29,7 @@ export type AgentRequestProps = Part & {
   header?: JSX.Element;
   actions?: readonly AgentRequestAction[];
   status?: JSX.Element;
+  footer?: JSX.Element;
   decision?: AgentRequestDecision;
   waiting?: AgentRequestDecision;
   open?: boolean;

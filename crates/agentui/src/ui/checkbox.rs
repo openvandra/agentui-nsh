@@ -56,7 +56,7 @@ pub fn Checkbox(props: CheckboxProps, cx: Scope<CheckboxEvent>) -> impl IntoElem
     crate::label::report_checked(move || props.checked.get().unwrap_or_else(|| checked_own.get()));
     let place = crate::places::take::<super::field::FieldPlaces>(None, || 0, false);
     let place_node = place.as_ref().map(|(p, _)| p.node());
-    nsh_base::checkbox()
+    crate::press::choice(nsh_base::checkbox())
         .checked(move || props.checked.get().unwrap_or_else(|| checked_own.get()))
         .on_change(move |v: &bool| {
             checked_own.set(*v);

@@ -59,6 +59,7 @@ pub struct ComposerSelectCx {
     pub page: bool,
     /// The popup: its anchor is the trigger.
     pub popup: Popup,
+    tools: Option<super::composer::FoldedTrigger>,
     value: Memo<Option<SharedString>>,
     choose: Stored<Rc<dyn Fn(SharedString)>>,
     reason: Stored<Option<&'static str>>,
@@ -119,6 +120,13 @@ fn select_cx() -> ComposerSelectCx {
     ComposerSelectCx::current().expect("ComposerSelect parts must be used within a ComposerSelect.")
 }
 
+fn visible_trigger(popup: Popup, tools: Option<super::composer::FoldedTrigger>) -> ElementRef {
+    match tools {
+        Some(tools) if tools.hidden.get() => tools.button,
+        _ => popup.anchor,
+    }
+}
+
 /// The props of [`ComposerSelect`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct ComposerSelectProps {
@@ -163,6 +171,7 @@ pub fn ComposerSelect(
     let touch = !is_desktop();
     let phone = matches!(idiom(), Idiom::Phone) || touch;
     let page = touch && untracked(|| props.page.get());
+    let tools = use_context::<super::composer::FoldedTrigger>();
     let reason: Stored<Option<&'static str>> = stored(None);
     let held: Stored<Option<Popup>> = stored(None);
     let stays: Stored<Option<Rc<dyn Fn() -> bool>>> = stored(None);
@@ -188,7 +197,7 @@ pub fn ComposerSelect(
                 && !stays.with(|s| s.as_ref().is_some_and(|f| f()))
                 && let Some(p) = held.with(|p| *p)
             {
-                p.anchor.focus();
+                visible_trigger(p, tools).focus();
             }
             cx.emit(ComposerSelectEvent::OpenChange(
                 open,
@@ -207,7 +216,7 @@ pub fn ComposerSelect(
         // In the commit that closes it: a focus asked for there outranks the
         // popup's own giving back (to where a pointer found it).
         if !touch {
-            popup.anchor.focus();
+            visible_trigger(popup, tools).focus();
         }
     });
     provide_context(ComposerSelectCx {
@@ -215,6 +224,7 @@ pub fn ComposerSelect(
         touch,
         page,
         popup,
+        tools,
         value: computed(move || props.value.get()),
         choose: stored(choose),
         reason,
@@ -305,7 +315,7 @@ macro_rules! ghost_look {
 }
 
 fn ghost_button(small: bool) -> nsh_base::ButtonElement {
-    ghost_look!(nsh_base::button(), small)
+    ghost_look!(crate::press::button(), small)
 }
 
 /// ui::button's `Ghost` under the pointer.
@@ -358,7 +368,7 @@ macro_rules! quiet_look {
 }
 
 fn quiet_pill(destructive: impl Fn() -> bool + Copy + 'static) -> nsh_base::ButtonElement {
-    quiet_look!(nsh_base::button(), destructive)
+    quiet_look!(crate::press::button(), destructive)
 }
 
 /// agentui's `fieldTrigger`: a `Select`'s trigger's look, the choice cut
@@ -724,37 +734,46 @@ pub fn ComposerSelectContent(
             },
         );
     }
-    let crate::popup::ToolbarPlace { side, offset, .. } =
-        crate::popup::toolbar_place(popup.anchor, 4.0, false, move || popup.is_open());
-    crate::popup::positioner(Some(popup), None, opened, move |o| {
-        o.align(Align::Start)
-            .placement(move || side.get())
-            .offset(move || px(offset.get()))
-            .z_index(50)
-            .child(
-                view()
-                    .popup_dialog()
-                    .optional_label(move || Some(props.title.get()))
-                    .part_test_id(props.test_id)
-                    .relative()
-                    .flex_col()
-                    .w_72()
-                    .overflow_hidden()
-                    .max_h(crate::popup::available_height())
-                    .style_with(move |s| {
-                        s.max_w(px(window().width.0 - 16.0))
-                            .shadow(crate::theme::shadow::FLOAT.layers())
-                            .rounded(px(number::radius_lg()))
-                            .bg(color::popover())
-                            .text_size(px(number::text_sm()))
-                            .line_height(LineHeight::Points(px(number::leading_sm())))
-                            .text_color(color::popover_foreground())
-                    })
-                    .app_class(props.class)
-                    .child(body())
-                    .child(footer(|s| s.px_3().py_2())),
-            )
-    })
+    let tools = select.tools;
+    let desktop = move |mut popup: Popup| {
+        popup.anchor = visible_trigger(popup, tools);
+        let crate::popup::ToolbarPlace { side, offset, .. } =
+            crate::popup::toolbar_place(popup.anchor, 4.0, false, move || popup.is_open());
+        crate::popup::positioner(Some(popup), None, opened, move |o| {
+            o.align(Align::Start)
+                .placement(move || side.get())
+                .offset(move || px(offset.get()))
+                .z_index(50)
+                .child(
+                    view()
+                        .popup_dialog()
+                        .optional_label(move || Some(props.title.get()))
+                        .part_test_id(props.test_id)
+                        .relative()
+                        .flex_col()
+                        .w_72()
+                        .overflow_hidden()
+                        .max_h(crate::popup::available_height())
+                        .style_with(move |s| {
+                            s.max_w(px(window().width.0 - 16.0))
+                                .shadow(crate::theme::shadow::FLOAT.layers())
+                                .rounded(px(number::radius_lg()))
+                                .bg(color::popover())
+                                .text_size(px(number::text_sm()))
+                                .line_height(LineHeight::Points(px(number::leading_sm())))
+                                .text_color(color::popover_foreground())
+                        })
+                        .app_class(props.class)
+                        .child(body())
+                        .child(footer(|s| s.px_3().py_2())),
+                )
+        })
+    };
+    if tools.is_some() {
+        dynamic(move || desktop(popup)).into_element()
+    } else {
+        desktop(popup)
+    }
 }
 
 /// agentui's DrawerContent at the bottom (the crate's Drawer's look).
@@ -1093,6 +1112,7 @@ pub fn ComposerSelectList(
         .child(when(
             move || searching.get(),
             move || {
+                crate::text_input::track_focus(move || field_focused.get());
                 // Kept at the top as the items scroll under it.
                 view().flex_shrink_0().p_1().pb_0().child(
                     view()
@@ -1209,7 +1229,8 @@ pub struct ComposerSelectItemProps {
 /// agentui's `composerSelectRow`: a row's look in a composer's pickers, 32
 /// points tall, an icon first in grey, a detail at the end.
 pub(crate) fn composer_select_row<E: Styled + Interactive>(e: E) -> E {
-    e.relative()
+    e.cursor_pointer()
+        .relative()
         .flex_row()
         .min_h_8()
         .w_full()
@@ -1365,7 +1386,10 @@ pub fn ComposerSelectItem(props: ComposerSelectItemProps) -> impl IntoElement {
             ..AccessibilityState::default()
         })
         .style_when(move || hidden.get(), |s| s.hidden())
-        .style_when(move || props.disabled.get(), |s| s.opacity(0.5))
+        .style_when(
+            move || props.disabled.get(),
+            |s| s.cursor(nsh_core::Cursor::Default).opacity(0.5),
+        )
         .style_when(has_description, |s| s.items_start())
         .on_press(move || {
             if !props.disabled.get_untracked() {

@@ -713,7 +713,7 @@ fn reader(
                     .px_2()
                     .style_with(border)
                     .child(
-                        nsh_base::button()
+                        crate::press::button()
                             .element_ref(&outline_popup.anchor)
                             .accessibility_label(move || Some(labels().outline))
                             .expanded(move || Some(outline_open.get()))
@@ -887,7 +887,7 @@ fn search_field(
                 .child(glyph_stroked(|| IconName::Search01, Some(IconTone::Muted), "2").size_4()),
         )
         .child(
-            nsh_core::element::input()
+            crate::text_input::tracked_input()
                 .element_ref(&field)
                 .test_id("conversation-find-input")
                 .optional_label(move || Some(labels().search))

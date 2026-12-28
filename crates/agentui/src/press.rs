@@ -8,7 +8,31 @@
 //! chosen when the Button is made: a Button does not turn into a toggle
 //! later, as agentui's do not.
 
-use nsh_core::prelude::*;
+use nsh_core::{Cursor, prelude::*};
+
+/// Style the hit target, never the label or the whole container. A disabled
+/// child must stop cursor lookup even inside a clickable row. Use the
+/// resolved disabled state (including toolbar and group constraints).
+pub(crate) fn control<E: ComponentBuilder + Styled>(element: E) -> E {
+    element
+        .cursor_pointer()
+        .disabled_style(|s| s.cursor(Cursor::Default))
+}
+
+pub(crate) fn button() -> nsh_base::ButtonElement {
+    control(nsh_base::button())
+}
+
+pub(crate) fn menu_item() -> nsh_base::MenuItemElement {
+    control(nsh_base::menu_item())
+}
+
+/// Only controls whose web counterpart explicitly uses not-allowed.
+pub(crate) fn choice<E: ComponentBuilder + Styled>(element: E) -> E {
+    element
+        .cursor_pointer()
+        .disabled_style(|s| s.cursor(Cursor::NotAllowed))
+}
 
 /// The props of [`PressButton`].
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -50,7 +74,8 @@ pub enum PressButtonEvent {
 pub fn PressButton(props: PressButtonProps, cx: Scope<PressButtonEvent>) -> impl IntoElement {
     let slop = untracked(|| props.hit_slop.get());
     if untracked(|| props.pressed.get()).is_some() {
-        nsh_base::toggle()
+        control(nsh_base::toggle())
+            .style_when(move || props.busy.get(), |s| s.cursor(Cursor::Default))
             .pressed(move || props.pressed.get().unwrap_or(false))
             .disabled(props.disabled)
             .accessibility_label(props.accessibility_label)
@@ -59,7 +84,8 @@ pub fn PressButton(props: PressButtonProps, cx: Scope<PressButtonEvent>) -> impl
             .child(props.children)
             .into_element()
     } else {
-        nsh_base::button()
+        button()
+            .style_when(move || props.busy.get(), |s| s.cursor(Cursor::Default))
             .disabled(props.disabled)
             .accessibility_label(props.accessibility_label)
             .selected(props.selected)
