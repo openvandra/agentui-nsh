@@ -66,6 +66,7 @@ pub struct MessageScrollerPosition {
 #[derive(Debug, Clone, PartialEq, Default, JsObject)]
 pub struct MessageScrollerState {
     /// Monotonic for the lifetime of the scroller, across both UI runtimes.
+    #[prop(default)]
     pub intent: f64,
     /// The message at the viewport's start.
     pub position: Option<MessageScrollerPosition>,
@@ -74,6 +75,7 @@ pub struct MessageScrollerState {
     /// Within 24pt of the end.
     pub at_end: bool,
     /// Following output, independently of the end button's proximity threshold.
+    #[prop(default)]
     pub following: bool,
     /// At the start.
     pub at_start: bool,
@@ -576,7 +578,14 @@ impl Scroller {
                 && !p.prev_keys.iter().any(|id| positions.contains_key(id));
             let target = if !p.restored && initial.is_some() && !keys.is_empty() {
                 p.restored = true;
-                initial.filter(|at| positions.contains_key(&at.id))
+                initial
+                    .filter(|at| positions.contains_key(&at.id))
+                    .map(|mut at| {
+                        // A saved position may carry a previous scroller instance's intent;
+                        // clear it on initial restore while preserving same-instance checks.
+                        at.intent = None;
+                        at
+                    })
             } else if !holding && !pin && !p.dragging {
                 p.reading_anchor.as_ref().and_then(|at| {
                     nearest_remaining_index(&p.prev_keys, &positions, &at.id).map(|idx| {

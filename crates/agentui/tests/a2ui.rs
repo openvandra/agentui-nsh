@@ -704,3 +704,106 @@ fn a2ui_shared_binding_quotes_only_the_last_visible_writer() {
     state.edit("hidden", json!("Private"));
     assert_eq!(state.action("submit").unwrap()["visibleValues"], json!([]));
 }
+
+#[component]
+fn ProgressivePlaceholder() -> impl IntoElement {
+    agentui::components::a2ui_surface().messages(message(json!([
+        {"id":"root","component":"Column","children":["pending"]}
+    ])))
+}
+
+#[test]
+fn a2ui_missing_references_consume_expanded_node_budget() {
+    let repeated = message(json!([
+        {"id":"root","component":"Column","children":vec!["a"; 250]},
+        {"id":"a","component":"Column","children":vec!["x"; 7000]}
+    ]));
+    assert!(repeated.len() < 32768);
+    assert!(Surface::parse(&repeated).unwrap_err().contains("256"));
+    assert!(
+        Surface::parse(&message(json!([
+            {"id":"root","component":"Column","children":vec!["x"; 255]}
+        ])))
+        .is_ok()
+    );
+    assert!(
+        Surface::parse(&message(json!([
+            {"id":"root","component":"Column","children":vec!["x"; 256]}
+        ])))
+        .unwrap_err()
+        .contains("256")
+    );
+
+    let mut app = Headless::start(EngineConfig::new(
+        nsh_testing::windowed_root::<ProgressivePlaceholder>()
+            .tokens(agentui::theme::snapshot_tokens()),
+    ))
+    .unwrap();
+    app.wait_for("text:Waiting for content…").unwrap();
+}
+
+#[test]
+fn a2ui_action_uses_string_option_labels_and_bounds_expansion() {
+    let array_label = json!({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "pick",
+            "dataModel": { "v": vec!["x"; 7500] },
+            "components": [
+                {"id":"title","component":"Text","text":"Go"},
+                {"id":"root","component":"Button","child":"title","action":{"event":{
+                    "name":"go","context":{"v":{"@path":"/v"}}
+                }}},
+                {"id":"picker","component":"ChoicePicker","value":{"@path":"/v"},
+                    "options":[{"value":"x","label":{"@path":"/v"}}]}
+            ]
+        }
+    })
+    .to_string();
+    assert!(array_label.len() < 32768);
+    let state = Surface::parse(&array_label).unwrap();
+    let action = state.action("root").unwrap();
+    assert_eq!(action["displayContext"]["v"][0], "x");
+
+    let small_non_string = json!({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "pick",
+            "dataModel": { "v": ["x"], "arr": ["not-a-string"] },
+            "components": [
+                {"id":"title","component":"Text","text":"Go"},
+                {"id":"root","component":"Button","child":"title","action":{"event":{
+                    "name":"go","context":{"v":{"@path":"/v"}}
+                }}},
+                {"id":"picker","component":"ChoicePicker","value":{"@path":"/v"},
+                    "options":[{"value":"x","label":{"@path":"/arr"}}]}
+            ]
+        }
+    })
+    .to_string();
+    let action = Surface::parse(&small_non_string)
+        .unwrap()
+        .action("root")
+        .unwrap();
+    assert_eq!(action["displayContext"]["v"], json!(["x"]));
+
+    let big_string_label = json!({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "pick",
+            "dataModel": { "v": vec!["x"; 1000], "big": "a".repeat(10_000) },
+            "components": [
+                {"id":"title","component":"Text","text":"Go"},
+                {"id":"root","component":"Button","child":"title","action":{"event":{
+                    "name":"go","context":{"v":{"@path":"/v"}}
+                }}},
+                {"id":"picker","component":"ChoicePicker","value":{"@path":"/v"},
+                    "options":[{"value":"x","label":{"@path":"/big"}}]}
+            ]
+        }
+    })
+    .to_string();
+    assert!(big_string_label.len() < 32768);
+    let state = Surface::parse(&big_string_label).unwrap();
+    assert!(state.action("root").is_none());
+}

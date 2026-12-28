@@ -39,6 +39,9 @@
   well as body text, and include sender context in move/remove announcements.
 - Added global text-input focus tracking so `ComposerTakeover` and
   `Questionnaire` no longer steal focus while another text field is active.
+- Allowed `ComposerTools` to combine `keep` with `measure` so pinned toolbar
+  tools fit the remaining width while nested tools fold, and truncated long
+  option values in desktop composer menus.
 - Applied consistent pointer, default, and not-allowed cursors across
   interactive buttons, menu items, choices, pickers, links, and actionable
   labels.
@@ -47,8 +50,9 @@
 - Extended edge-to-edge safe-area handling, bottom menu sheet padding,
   single-line composer tap targets, and custom model placeholder contrast to
   Android phones, tablets, and foldables.
-- **Breaking for Rust apps** that construct exhaustive struct literals without
-  `..Default::default()`:
+- **Breaking for Rust apps** that match every `MessageScrollerEvent` or
+  construct exhaustive struct literals without `..Default::default()`:
+  - `MessageScrollerEvent` adds `ReaderInput(f64, bool)`.
   - `MessageScrollerState` adds `intent`, `item`, and `following`, and
     `MessageScrollerPosition` adds `intent`.
   - `AppConversation` adds `stopped_ms`, `keep_visible`, and `local_status`,
@@ -56,6 +60,8 @@
     `subconversation_status`.
   - `MarkdownLinkNode` adds `literal`, `sidebar_rows::Input` adds `compact`,
     and `sidebar_rows::Line` adds `folded_status`, `more`, and `stem`.
+  Add a `_` arm or populate the new fields (or use `..Default::default()`).
+  TSX apps and Rust apps that use builders need no change.
 
 ## 0.1.42
 

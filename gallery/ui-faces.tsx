@@ -1697,8 +1697,6 @@ export function MessageScrollerButton(props: Parameters<typeof TsxMessageScrolle
         props.state
           ? {
               ...props.state,
-              intent: props.state.intent ?? 0,
-              following: props.state.following ?? props.state.atEnd,
               position: props.state.position ?? undefined,
               item: props.state.item ?? undefined,
             }

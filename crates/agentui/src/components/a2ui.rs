@@ -5,7 +5,7 @@ mod data;
 mod model;
 use crate::ui;
 pub use model::Surface;
-use model::{list, string};
+use model::{MAX_EXPANDED, list, string, take_expanded};
 use nsh_core::element::ComponentBuilder;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
@@ -106,7 +106,8 @@ pub fn A2uiSurface(props: A2uiSurfaceProps, cx: Scope<A2uiSurfaceEvent>) -> impl
             instance,
             edits,
         };
-        let node = renderer.node(&state, "root", embedded);
+        let mut left = MAX_EXPANDED;
+        let node = renderer.node(&state, "root", embedded, &mut left);
         if let Some(reason) = skipped {
             view()
                 .min_w_0()
@@ -189,10 +190,16 @@ struct RendererState {
 }
 
 impl RendererState {
-    fn node(self, s: &Surface, key: &str, embedded: bool) -> AnyElement {
+    fn node(self, s: &Surface, key: &str, embedded: bool, left: &mut usize) -> AnyElement {
+        if take_expanded(left, 1).is_err() {
+            return view().hidden().into_element();
+        }
         let Some(c) = s.components.get(key) else {
             return notice("Waiting for content…");
         };
+        if take_expanded(left, list(&c["options"]).len()).is_err() {
+            return view().hidden().into_element();
+        }
         let tid = format!("a2ui:{}:{key}", s.id);
         let field = Control {
             host: self,
@@ -228,7 +235,10 @@ impl RendererState {
                 })
                 .into_element(),
             "Card" => {
-                let inner = self.node(s, string(&c["child"]), embedded);
+                let inner = match c["child"].as_str() {
+                    Some(id) => self.node(s, id, embedded, left),
+                    None => notice("Waiting for content…"),
+                };
                 if embedded {
                     inner
                 } else {
@@ -274,15 +284,25 @@ impl RendererState {
                                 ids.push(next);
                             }
                         }
-                        let justify = if kind == "Row" {
-                            string(&c["justify"])
-                        } else {
-                            string(&c["align"])
-                        };
-                        row = row.child(self.buttons(&ids, justify));
+                        let mut allowed = Vec::with_capacity(ids.len());
+                        for id in ids {
+                            let cost = 1 + usize::from(s.components[id]["child"].is_string());
+                            if take_expanded(left, cost).is_err() {
+                                break;
+                            }
+                            allowed.push(id);
+                        }
+                        if !allowed.is_empty() {
+                            let justify = if kind == "Row" {
+                                string(&c["justify"])
+                            } else {
+                                string(&c["align"])
+                            };
+                            row = row.child(self.buttons(&allowed, justify));
+                        }
                         continue;
                     }
-                    let child = self.node(s, id, embedded);
+                    let child = self.node(s, id, embedded, left);
                     if s.components
                         .get(id)
                         .and_then(|x| x["weight"].as_f64())
@@ -295,7 +315,12 @@ impl RendererState {
                 }
                 row.into_element()
             }
-            "Button" => self.buttons(&[key], "start"),
+            "Button" => {
+                if c["child"].is_string() && take_expanded(left, 1).is_err() {
+                    return view().hidden().into_element();
+                }
+                self.buttons(&[key], "start")
+            }
             "CheckBox" => {
                 let link = format!("surface-{}-{key}", self.instance);
                 let checked = move || Some(field.read(|s, id| s.checked(id)));

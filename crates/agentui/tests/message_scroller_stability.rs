@@ -491,3 +491,158 @@ fn initial_position_restores_when_keys_arrive_after_first_layout() {
         "delayed initial_position stayed stuck at m-0"
     );
 }
+
+#[component]
+fn CrossInstanceRestoreFixture() -> impl IntoElement {
+    let keys: Vec<SharedString> = (0..30)
+        .map(|i| SharedString::from(format!("m-{i}")))
+        .collect();
+    let generation = signal(0u32);
+    let saved = signal(None::<MessageScrollerPosition>);
+    let current_ref = stored(None::<ComponentRef<agentui::ui::MessageScroller>>);
+    let status = signal(SharedString::from("SAVED:none"));
+    let with_api = move |f: fn(&MessageScrollerMethods)| {
+        let api = current_ref.with(|r| r.as_ref()?.api::<MessageScrollerMethods>());
+        if let Some(m) = api {
+            f(&m);
+        }
+    };
+
+    let btn = |id: &'static str, press: Box<dyn Fn()>| {
+        nsh_base::button()
+            .test_id(id)
+            .on_press(press)
+            .child(text(id))
+    };
+
+    view()
+        .size_full()
+        .flex_col()
+        .child(
+            view()
+                .flex_row()
+                .gap_1()
+                .child(btn(
+                    "jump",
+                    Box::new(move || with_api(|m| m.scroll_to_message("m-12".into(), None))),
+                ))
+                .child(btn(
+                    "focus",
+                    Box::new(move || with_api(MessageScrollerMethods::focus)),
+                ))
+                .child(btn(
+                    "measure",
+                    Box::new(move || with_api(MessageScrollerMethods::measure_scroll_position)),
+                ))
+                .child(btn(
+                    "remount",
+                    Box::new(move || generation.update(|g| *g += 1)),
+                ))
+                .child(btn(
+                    "stale-restore",
+                    Box::new(move || {
+                        with_api(|m| {
+                            m.restore(MessageScrollerPosition {
+                                id: "m-2".into(),
+                                offset: 0.0,
+                                intent: Some(0.0),
+                            });
+                        });
+                    }),
+                ))
+                .child(text(move || status.get())),
+        )
+        .child(view().flex_1().min_h_0().child(dynamic(move || {
+            let _gen = generation.get();
+            let initial = saved.get_untracked();
+            let me = component_ref::<agentui::ui::MessageScroller>();
+            let keys = keys.clone();
+            let scroller = agentui::ui::message_scroller()
+                .component_ref(&me)
+                .test_id(Some("transcript".into()))
+                .keys(keys)
+                .initial_position(initial)
+                .on_measured(move |pos: &Option<MessageScrollerPosition>| {
+                    saved.set(pos.clone());
+                    let label = match pos {
+                        Some(p) => format!("SAVED:{}:{}", p.id, p.intent.unwrap_or(-1.0)),
+                        None => "SAVED:empty".to_owned(),
+                    };
+                    status.set(SharedString::from(label));
+                })
+                .render_item(|row: &MessageScrollerRow| {
+                    view()
+                        .h(px(80.0))
+                        .child(text(format!("Row {}", row.key)))
+                        .into_element()
+                })
+                .into_element();
+            current_ref.replace(Some(me));
+            scroller
+        })))
+}
+
+#[test]
+fn initial_position_restores_saved_position_with_nonzero_intent_across_instances() {
+    let mut app = start_desktop::<CrossInstanceRestoreFixture>();
+    app.wait_for("text:Row m-29").unwrap();
+
+    app.press("id:jump").unwrap();
+    app.wait_for("text:Row m-12").unwrap();
+    app.press("id:focus").unwrap();
+    app.press_key("up").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+
+    app.press("id:measure").unwrap();
+    app.wait_until("measured saved position", Duration::from_secs(2), |s| {
+        s.texts()
+            .iter()
+            .any(|t| t.starts_with("SAVED:") && *t != "SAVED:none")
+    })
+    .unwrap();
+
+    let saved_text = app
+        .screen()
+        .texts()
+        .into_iter()
+        .find(|t| t.starts_with("SAVED:"))
+        .unwrap()
+        .to_owned();
+    let mut parts = saved_text.split(':');
+    assert_eq!(parts.next(), Some("SAVED"));
+    let saved_id = parts.next().unwrap().to_owned();
+    let saved_intent: f64 = parts.next().unwrap().parse().unwrap();
+    assert!(
+        saved_intent > 0.0,
+        "expected non-zero intent from reader gesture, got {saved_text}"
+    );
+    assert_ne!(saved_id, "m-0");
+    assert_ne!(saved_id, "m-29");
+
+    app.press("id:remount").unwrap();
+    let expected_row = format!("text:Row {saved_id}");
+    app.wait_for(&expected_row).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        app.screen().matches(&expected_row).unwrap(),
+        "new scroller instance failed to restore {saved_text}"
+    );
+    assert!(
+        !app.screen().matches("text:Row m-0").unwrap(),
+        "new scroller instance stayed at m-0 instead of restoring {saved_text}"
+    );
+    assert!(
+        !app.screen().matches("text:Row m-29").unwrap(),
+        "new scroller instance jumped to end instead of restoring {saved_text}"
+    );
+
+    // Within the same instance, a stale restore carrying an older intent is still ignored.
+    app.press("id:focus").unwrap();
+    app.press_key("up").unwrap();
+    app.press("id:stale-restore").unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        !app.screen().matches("text:Row m-2").unwrap(),
+        "stale same-instance restore with old intent should have been rejected"
+    );
+}

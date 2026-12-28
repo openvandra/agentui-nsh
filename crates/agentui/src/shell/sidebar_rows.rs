@@ -296,8 +296,10 @@ pub struct Input<'a> {
     /// The app gives conversations a menu.
     pub conversation_menu: bool,
     /// Collapse completed, non-pending child conversations under a toggle row.
+    /// Ignored when `compact` is `Some(_)`.
     pub collapse_completed_children: bool,
     /// When present, keep active and recent children beside the parent.
+    /// Takes precedence over `collapse_completed_children`.
     pub compact: Option<&'a ChildLayout>,
 }
 

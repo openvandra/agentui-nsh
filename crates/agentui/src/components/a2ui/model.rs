@@ -10,6 +10,38 @@ pub(super) fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 const MAX_TITLE: usize = 60;
+pub(super) const MAX_EXPANDED: usize = 256;
+const MAX_ACTION_BYTES: usize = 131_072;
+
+pub(super) fn take_expanded(left: &mut usize, count: usize) -> Result<(), String> {
+    *left = left
+        .checked_sub(count)
+        .ok_or_else(|| format!("expanded surface exceeds {MAX_EXPANDED} nodes"))?;
+    Ok(())
+}
+
+fn charge_json_value(v: &Value, left: &mut usize) -> Option<()> {
+    match v {
+        Value::Null => *left = left.checked_sub(4)?,
+        Value::Bool(b) => *left = left.checked_sub(if *b { 4 } else { 5 })?,
+        Value::Number(n) => *left = left.checked_sub(n.to_string().len())?,
+        Value::String(s) => *left = left.checked_sub(2 + s.len())?,
+        Value::Array(a) => {
+            *left = left.checked_sub(2 + a.len().saturating_sub(1))?;
+            for item in a {
+                charge_json_value(item, left)?;
+            }
+        }
+        Value::Object(m) => {
+            *left = left.checked_sub(2 + m.len().saturating_sub(1))?;
+            for (k, val) in m {
+                *left = left.checked_sub(k.len() + 3)?;
+                charge_json_value(val, left)?;
+            }
+        }
+    }
+    Some(())
+}
 
 // Treat invisible separators and direction controls like whitespace. Apply
 // the same rule to validation, displayed text, accessibility and callbacks.
@@ -354,7 +386,7 @@ impl Surface {
         current.map(|state| (state, reason)).ok_or(error)
     }
 
-    // Count expanded nodes, including repeated references to a shared subtree.
+    // Count expanded nodes, including repeated and undefined references.
     fn validate_tree(&self) -> Result<(), String> {
         fn visit<'a>(
             s: &'a Surface,
@@ -365,16 +397,17 @@ impl Surface {
             if !stack.insert(key) {
                 return Err("component cycle detected".into());
             }
+            if stack.len() > 16 {
+                return Err("component depth exceeds 16".into());
+            }
+            // Charge each expanded slot before component lookup so repeated
+            // missing references cannot bypass the node budget.
+            take_expanded(left, 1)?;
             let Some(c) = s.components.get(key) else {
                 stack.remove(key);
                 return Ok(());
             };
-            if stack.len() > 16 {
-                return Err("component depth exceeds 16".into());
-            }
-            *left = left
-                .checked_sub(1 + list(&c["options"]).len())
-                .ok_or("expanded surface exceeds 256 nodes")?;
+            take_expanded(left, list(&c["options"]).len())?;
             for id in [
                 &c["child"],
                 &c["trigger"],
@@ -393,7 +426,8 @@ impl Surface {
             Ok(())
         }
         for id in self.components.keys() {
-            visit(self, id, &mut HashSet::new(), &mut 256)?
+            let mut left = MAX_EXPANDED;
+            visit(self, id, &mut HashSet::new(), &mut left)?
         }
         Ok(())
     }
@@ -498,9 +532,14 @@ impl Surface {
         }
     }
 
-    fn option_label(&self, binding: &Value, v: &Value) -> Value {
+    fn option_label(&self, binding: &Value, v: &Value, budget: &mut usize) -> Option<Value> {
         if let Value::Array(a) = v {
-            return Value::Array(a.iter().map(|x| self.option_label(binding, x)).collect());
+            *budget = budget.checked_sub(2 + a.len().saturating_sub(1))?;
+            let mut out = Vec::with_capacity(a.len().min(64));
+            for x in a {
+                out.push(self.option_label(binding, x, budget)?);
+            }
+            return Some(Value::Array(out));
         }
         if v.is_string() {
             for c in self
@@ -509,13 +548,18 @@ impl Surface {
                 .filter(|c| c["component"] == "ChoicePicker" && c["value"] == *binding)
             {
                 for opt in list(&c["options"]) {
-                    if opt["value"] == *v && opt.get("label").is_some() {
-                        return json!(self.display(&opt["label"]));
+                    // Match the picker UI: only resolved nonblank string labels apply.
+                    if opt["value"] == *v
+                        && let Some(title) = self.choice_title(opt)
+                    {
+                        *budget = budget.checked_sub(2 + title.len())?;
+                        return Some(json!(title));
                     }
                 }
             }
         }
-        v.clone()
+        charge_json_value(v, budget)?;
+        Some(v.clone())
     }
     pub(super) fn checked(&self, id: &str) -> bool {
         match self.value(id) {
@@ -624,18 +668,16 @@ impl Surface {
         }
         let mut context = json!({});
         let mut display = json!({});
-        let mut size = 0;
+        let mut budget = MAX_ACTION_BYTES;
         if let Some(fields) = event["context"].as_object() {
             for (k, binding) in fields {
                 let v = self.resolve(binding);
                 if v.is_null() {
                     continue;
                 }
-                let label = self.option_label(binding, v);
-                size += v.to_string().len() + label.to_string().len();
-                if size > 131072 {
-                    return None;
-                }
+                budget = budget.checked_sub(2 * (k.len() + 3))?;
+                charge_json_value(v, &mut budget)?;
+                let label = self.option_label(binding, v, &mut budget)?;
                 context[k] = v.clone();
                 display[k] = label;
             }
@@ -648,18 +690,22 @@ impl Surface {
             .filter_map(|binding| binding["@path"].as_str())
             .map(|path| segments(path).collect::<Vec<_>>())
             .collect();
-        let values: Vec<_> = self
-            .visible_controls()
-            .into_iter()
-            .filter_map(|id| self.visible_value(id, &paths))
-            .collect();
+        let mut values = Vec::new();
+        for control_id in self.visible_controls() {
+            if let Some(val) = self.visible_value(control_id, &paths) {
+                budget = budget.checked_sub(2 + val.len())?;
+                values.push(val);
+            }
+        }
         let label = self.button_title(c);
         if label.trim().is_empty() {
             return None;
         }
+        let user_message = self.display(&event["userMessage"]);
+        budget.checked_sub(2 + user_message.len())?;
         let action = json!({"name":name,"visibleValues":values,"surfaceId":self.id,"sourceComponentId":id,
-            "label":label,"userMessage":self.display(&event["userMessage"]),
+            "label":label,"userMessage":user_message,
             "context":context,"displayContext":display});
-        (action.to_string().len() <= 131072).then_some(action)
+        (action.to_string().len() <= MAX_ACTION_BYTES).then_some(action)
     }
 }

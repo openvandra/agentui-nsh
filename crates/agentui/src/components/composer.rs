@@ -3176,6 +3176,12 @@ fn tools_sheet(
     render_tool_content: Prop<Option<Renderer<SharedString>>>,
     cx: Scope<ComposerEvent>,
 ) -> impl IntoElement {
+    fn words(value: SharedString) -> impl IntoElement {
+        text(value).style_when(
+            || idiom() == Idiom::Desktop,
+            |s| s.min_w_0().flex_shrink(1.0).truncate(),
+        )
+    }
     let row = |label: SharedString,
                icon: Option<IconName>,
                value: Option<SharedString>,
@@ -3211,6 +3217,7 @@ fn tools_sheet(
                 view()
                     .flex_row()
                     .flex_shrink_0()
+                    .style_when(|| idiom() == Idiom::Desktop, |s| s.max_w(relative(0.65)))
                     .items_center()
                     .gap_1()
                     .text_size(px(crate::theme::number::text_sm()))
@@ -3225,7 +3232,7 @@ fn tools_sheet(
                             .size_4(),
                         )
                     })
-                    .child(text(v))
+                    .child(words(v))
                     .child(glyph_stroked(|| IconName::ArrowRight01, None, "2").size(px(14.0))),
             ),
             None => r,
@@ -5011,7 +5018,8 @@ pub fn ComposerToolbar(props: ComposerToolbarProps) -> impl IntoElement {
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct ComposerToolsProps {
     /// Kept where the toolbar folds (the add button): out of sight only
-    /// while compact (port-only).
+    /// while compact (port-only). With `measure`, keep the row for pinned
+    /// children and let nested tools fold independently.
     #[prop(default)]
     pub keep: Prop<bool>,
     /// A row the composer measures to fold (the TSX library's
@@ -5041,7 +5049,8 @@ pub fn ComposerTools(props: ComposerToolsProps, cx: Scope<ComposerToolsEvent>) -
     let composer = composer_cx();
     let phone = idiom() == Idiom::Phone;
     if untracked(|| props.measure.get()) {
-        return measured_tools(composer, props.children, cx).into_element();
+        let keep = untracked(|| props.keep.get());
+        return measured_tools(composer, props.children, keep, cx).into_element();
     }
     let hidden = move || {
         composer.compact.get()
@@ -5067,6 +5076,7 @@ pub fn ComposerTools(props: ComposerToolsProps, cx: Scope<ComposerToolsEvent>) -
 fn measured_tools(
     composer: ComposerCx,
     children: Prop<Children>,
+    keep: bool,
     cx: Scope<ComposerToolsEvent>,
 ) -> impl IntoElement {
     composer.measured.set(true);
@@ -5126,6 +5136,9 @@ fn measured_tools(
     view()
         .flex_1()
         .min_w_0()
+        // Measure the whole row before it shrinks, then fit its pinned tools
+        // in the remaining space once the others fold.
+        .style_when(move || keep, |s| s.flex_row().overflow_hidden())
         .accessibility_elements_hidden(hidden)
         .style_when(hidden, |s| s.hidden())
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
@@ -5133,9 +5146,10 @@ fn measured_tools(
             view()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap(px(if keep { 2.0 } else { 8.0 }))
                 .flex_shrink_0()
                 .self_start()
+                .style_when(move || keep && composer.folded.get(), |s| s.w_full())
                 .on_layout(move |b: &Bounds<Points>| own.set(b.size.width.0))
                 .child(children),
         )

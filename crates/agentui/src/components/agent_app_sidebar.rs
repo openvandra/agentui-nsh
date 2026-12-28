@@ -630,9 +630,11 @@ pub struct AgentAppSidebarProps {
     /// Draws a conversation's custom icon when `drawn_icon` is true.
     pub render_icon: Prop<Option<Renderer<AppConversation>>>,
     /// Collapse completed, non-pending child conversations under a toggle row.
+    /// Ignored when `compact_children` is also enabled.
     #[prop(default)]
     pub collapse_completed_children: Prop<bool>,
     /// Keep active, current and up to three recent children in view. Reveal the rest inline.
+    /// Takes precedence over `collapse_completed_children` when both are enabled.
     #[prop(default)]
     pub compact_children: Prop<bool>,
     /// The conversations a project or the group lists: `f64::INFINITY` for all.
