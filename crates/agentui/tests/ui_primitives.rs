@@ -1049,17 +1049,15 @@ fn BackdropDialogDemo() -> impl IntoElement {
 }
 
 #[test]
-fn modal_backdrop_skips_blur_on_macos_and_keeps_it_on_ios() {
-    for (os, idiom, expect_blur) in [
+fn modal_backdrop_uses_a_light_blur_without_a_macos_material_tint() {
+    for (os, idiom) in [
         (
             nsh_core::platform::Os::MacOs,
             nsh_core::platform::Idiom::Desktop,
-            false,
         ),
         (
             nsh_core::platform::Os::Ios,
             nsh_core::platform::Idiom::Phone,
-            true,
         ),
     ] {
         let root = nsh_testing::windowed_root::<BackdropDialogDemo>()
@@ -1096,11 +1094,13 @@ fn modal_backdrop_skips_blur_on_macos_and_keeps_it_on_ios() {
             nsh_core::Color::TRANSPARENT,
             "{os:?}: backdrop should have bg-overlay fill"
         );
-        let has_blur = style
-            .effects
-            .as_ref()
-            .is_some_and(|e| !e.backdrop_filters.is_empty());
-        assert_eq!(has_blur, expect_blur, "{os:?}: backdrop blur mismatch");
+        let effects = style.effects.as_ref().expect("dialog backdrop effects");
+        assert_eq!(nsh_core::blur_radius(&effects.backdrop_filters), px(4.0));
+        assert_eq!(
+            !effects.mask_images.is_empty(),
+            os == nsh_core::platform::Os::MacOs,
+            "{os:?}: only AppKit needs the mask for an untinted blur"
+        );
     }
 }
 

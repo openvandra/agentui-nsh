@@ -6184,7 +6184,7 @@
         {
           "story": "WithForm",
           "status": "test",
-          "evidence": "gallery/tests/dialog.test.tsx: dialog form announces description focuses input and restores trigger (Close); controlled dialog can veto close button Escape and backdrop covers cancellation requests."
+          "evidence": "gallery/tests/dialog.test.tsx covers initial focus, explicit input focus, Tab order, description, focus restoration and cancellation of dismissal."
         },
         {
           "story": "ScrollableContent",
@@ -6281,16 +6281,19 @@
         ],
         "evidence": [
           "gallery/tests/dialog.test.tsx",
+          "gallery/tests/backdrop-tint.test.tsx",
           "gallery/tests/dialog-phone.test.tsx",
           "gallery/tests/dialog-constraints.test.tsx",
           "gallery/tests/dialog-reader.test.tsx",
           "gallery/tests/nested-overlays.test.tsx",
           "gallery/tests/alert-dialog.test.tsx",
-          "crates/agentui/tests/dialogs.rs"
+          "crates/agentui/tests/dialogs.rs",
+          "crates/agentui/tests/ui_primitives.rs"
         ],
         "differences": [
           "Dialog holds its optional trigger (api.json held: dialog): the Root's open state and the trigger in DialogContent's component; no Root, Trigger, Portal or Overlay parts. Its content is made each time it opens.",
-          "On nsh-base's dialog layer (`nsh_base::dialog()`, no look of its own): agentui's backdrop (`bg-overlay`, the index.css dark tint) and popup on it; the layer keeps the keyboard focus and screen readers inside and gives the focus back as it goes; Escape and a press on the backdrop close it.",
+          "The native dialog layer contains and restores focus. Desktop dialogs focus the first enabled tab stop unless the app sets focus. Touch dialogs leave initial focus to the app to avoid opening the keyboard.",
+          "The default backdrop uses bg-overlay with a 4pt blur. An opaque mask on macOS keeps the system material from adding another tint.",
           "The popup's placing classes (`fixed top-1/2 left-1/2 -translate-*`, `inset-8`, `max-sm:bottom-0`) are the layer's place (crate::popup::ModalPlace): centred 1rem in, a wide one 2rem from top and bottom, a full one filling the window 2rem in, on a phone a sheet across the bottom or the whole screen.",
           "The popup scrolls with a sticky footer. gallery/tests/dialog.test.tsx checks footer bounds and position across scrolling on a native host.",
           "Fixtures use agentui's composition (DialogHeader, DialogTitle, DialogDescription, DialogFooter children; `closeLabel`) in place of the TSX library's title, description, footer and labels props; `testID` names the popup (`:panel`, `:body` gone), the backdrop keeps `:backdrop`. agentui's title line is 16pt (`leading-none`): the close button's middle meets it 8pt down, not 12 (dialog-reader).",
@@ -8153,6 +8156,7 @@
         ],
         "differences": [
           "On nsh-base's TextView (its incremental Markdown reader), agentui's prose as the parts' classes; fenced code is agentui's CodeBlock, colored by agentui's highlighter on syntect (crate::conversation::highlight).",
+          "Inline code uses a padded, rounded text background to preserve selection and wrapping. Native TextBackground has no inset stroke (nsh-core 0.8.1 src/text.rs). Quotes use a 4pt leading rule and 16pt inset in both writing directions.",
           "Streaming, an open fence at the end is a code block of its own that grows in place; an open `mermaid` fence is its code until it closes.",
           "Headings are agentui's: a plugin reads them as custom nodes shown as a header of their level (plus `headingOffset`, at most 6), named by their words, spaced by what comes before (first, after a heading, after a rule). An implementation choice: TextView's own headings take classes by level (nsh-base-0.8.1 src/text_view/parts.rs:75-88), but agentui's carry ids, refs for the outline and that spacing. `observeHeadings` reports them (`Headings`), and the ref measures them and scrolls to one; a MessageOutline around it finds them itself.",
           "A parsed `document`, find (`findMatch`, `findQuery`/`findActive`), the streaming caret, math, links (TextView's opening, `links=\"report\"` with `LinkPress`, `linkProtocols`, `renderLink`, `linkIcon`, chips), footnote sources, long unbroken runs and tables run in Rust. A TSX `linkIsChip` predicate is evaluated by the face over the source's URLs (`chipUrls`): a component's props are values, renderers, slots, children or items (nsh-core-0.8.1 src/element/component.rs:215-229; a renderer only returns an element, src/element/renderer.rs:25-31), so no TSX function returning a value reaches Rust.",
