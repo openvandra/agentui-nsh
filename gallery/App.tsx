@@ -1,45 +1,150 @@
 // The gallery: every component in every state, light and dark.
 // Pages are listed in pages/index.ts (scripts/index.ts writes it).
-// Wide screens show the page list beside the page; phones show one at a time.
-import { colorScheme, mount, platform, safeArea, Scroll, setColorScheme, signal, View } from "nsh";
+// Phones show the list and page one at a time; other devices show them side by side.
+import {
+  colorScheme,
+  computed,
+  effect,
+  keymap,
+  mount,
+  platform,
+  safeArea,
+  Scroll,
+  type ScrollRef,
+  setColorScheme,
+  signal,
+  View,
+} from "nsh";
 import { Window } from "nsh/desktop";
-import { Button, Icon, IconButton, Text } from "agentui-nsh/ui";
+import type { InputGroupInputRef } from "agentui/native";
+import {
+  Button,
+  Icon,
+  IconButton,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  Kbd,
+  Text,
+} from "agentui-nsh/ui";
 import { pages } from "./pages";
 
 const phone = platform.idiom === "phone";
 const current = signal(pages[0]?.id ?? "");
+const query = signal("");
 /** On a phone: the list is showing (true) or a page (false). */
 const listing = signal(true);
 
+function searchKey(value: string) {
+  return value.toLowerCase().replace(/[\s_-]+/g, "");
+}
+
+function openPage(id: string) {
+  current.set(id);
+  listing.set(false);
+}
+
 function Nav() {
+  let input: InputGroupInputRef;
+  let list: ScrollRef;
+  const focused = signal(false);
+  const term = computed(() => searchKey(query()));
+  const groups = (["ui", "components"] as const).map((name) => {
+    const items = pages.filter((page) => page.group === name);
+    const matches = computed(() => {
+      const key = term();
+      if (!key) return items;
+      return items.filter((page) => searchKey(page.title).includes(key) || searchKey(page.id).includes(key));
+    });
+    return { name, matches };
+  });
+  function search(value: string) {
+    query.set(value);
+    list.scrollTo({ y: 0, animated: false });
+  }
+  function clearSearch() {
+    search("");
+    input.focus();
+  }
+  function submit() {
+    const key = term();
+    if (!key) return;
+    const results = groups.flatMap((group) => group.matches());
+    const page = results.find((p) => searchKey(p.title) === key || searchKey(p.id) === key) ?? results[0];
+    if (page) openPage(page.id);
+  }
+  if (!phone) keymap.bind("mod+p", clearSearch);
+  effect(() => {
+    if (focused() && query()) return keymap.bind("escape", clearSearch, { when: "always", forFocus: true });
+  });
   return (
-    <Scroll class={phone ? "flex-1 bg-background" : "w-56 border-r border-border bg-sidebar"}>
-      <View class="gap-1 p-3">
-        {(["ui", "components"] as const).map((group) => (
-          <View class="gap-1 pb-3">
-            <Text size="xs" tone="subtle" weight="medium" class="px-2 py-1">
-              {group}
-            </Text>
-            {pages
-              .filter((p) => p.group === group)
-              .map((p) => (
-                <Button
-                  testID={`page:${p.id}`}
-                  variant={!phone && current() === p.id ? "secondary" : "ghost"}
-                  size={phone ? "lg" : "sm"}
-                  class="justify-start"
-                  onPress={() => {
-                    current.set(p.id);
-                    listing.set(false);
-                  }}
-                >
-                  {p.title}
-                </Button>
-              ))}
-          </View>
-        ))}
+    <View class={phone ? "flex-1 bg-background" : "w-56 border-r border-border bg-sidebar"}>
+      <View class="p-3">
+        <InputGroup size={phone ? "lg" : "default"}>
+          <InputGroupAddon>
+            <Icon name="Search01" />
+          </InputGroupAddon>
+          <InputGroupInput
+            ref={(ref) => (input = ref)}
+            testID="gallery:search"
+            accessibilityLabel="Search components"
+            placeholder="Find component"
+            autoCapitalize="none"
+            autoCorrect="off"
+            enterKeyHint="search"
+            value={query()}
+            onFocus={() => focused.set(true)}
+            onBlur={() => focused.set(false)}
+            onValueChange={(event) => search(event.value)}
+            onSubmit={submit}
+          />
+          <InputGroupAddon align="inline-end">
+            <If when={query()} else={!phone && <Kbd>{keymap.label("mod+p")}</Kbd>}>
+              <InputGroupButton
+                size={phone ? "icon-sm" : "icon-xs"}
+                hitSlop={phone ? 6 : 0}
+                accessibilityLabel="Clear search"
+                onPress={clearSearch}
+              >
+                <Icon name="Cancel01" />
+              </InputGroupButton>
+            </If>
+          </InputGroupAddon>
+        </InputGroup>
       </View>
-    </Scroll>
+      <Scroll ref={(ref) => (list = ref)} testID="gallery:pages" class="flex-1">
+        <View class="gap-1 px-3 pb-3">
+          {groups.map(({ name, matches }) => (
+            <If when={matches().length > 0}>
+              <View class="gap-1 pb-3">
+                <Text size="xs" tone="subtle" weight="medium" class="px-2 py-1">
+                  {name}
+                </Text>
+                <Each of={matches()} key={(page) => page.id}>
+                  {(page) => (
+                    <Button
+                      testID={`page:${page().id}`}
+                      variant={!phone && current() === page().id ? "secondary" : "ghost"}
+                      size={phone ? "lg" : "sm"}
+                      class="justify-start"
+                      onPress={() => openPage(page().id)}
+                    >
+                      {page().title}
+                    </Button>
+                  )}
+                </Each>
+              </View>
+            </If>
+          ))}
+          <If when={groups.every((group) => !group.matches().length)}>
+            <Text size="sm" tone="muted" class="px-2 py-1" accessibilityLiveRegion="polite">
+              No components found
+            </Text>
+          </If>
+        </View>
+      </Scroll>
+    </View>
   );
 }
 
