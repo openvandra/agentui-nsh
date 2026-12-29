@@ -202,10 +202,12 @@
       "gallery/tests/minimap-shell.test.tsx",
       "gallery/tests/minimap-unread.test.tsx",
       "gallery/tests/conversation-loop-layout.test.tsx",
-      "gallery/tests/markdown-find-fence.test.tsx"
+      "gallery/tests/markdown-find-fence.test.tsx",
+      "crates/agentui/tests/message_scroller_stability.rs"
     ],
     "differences": [
       "On nsh's virtualized List (rows near the viewport only, recycled; keys keep a row's cell and size when history comes above), with agentui's decisions on top: the end is held until the reader moves away (a drag or the wheel up, ArrowUp/PageUp/Home, a jump) and held again within 24pt of it; `scrollAnchor` puts a newly sent message at the top with room kept under it for its reply; `scrollToMessage` goes to a message, or a part 16pt below the viewport's start, and `highlight` fades the accent out over motion.mark.",
+      "When the initial bottom report arrives after a jump, the list checks the tail against the viewport before it resumes following. This keeps the reading position through streaming and key changes.",
       "Rows are keys and a renderer: the TSX face maps agentui's `each`/`keyExtractor`/row function onto them, a row reading its item by key. Its handle is the ref's methods; `measureScrollPosition` answers through the `Measured` event and `scrollToMessage`'s boolean comes from the face's keys, as a Rust method's answer reaches JS as a Promise (nsh-macros-0.8.1 src/lib.rs:1726-1728).",
       "Parts, jump buttons, near watchers and MessageScrollerLoadEarlier find the scroller around them (Rust rows) or name it by `instance` (TSX rows: a TSX row cannot read a Rust context).",
       "Rust callers also have `conversation::scroller::message_scroller(handle, ..)`, a function form with a `MessageScrollerHandle` (`is_at_end`, `is_at_start`, `scroll_to_*`), and `message_scroller_button`.",

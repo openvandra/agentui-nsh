@@ -58,6 +58,7 @@ version = "0.1.43"
 dependencies = [
  "chrono",
  "icu_normalizer",
+ "memchr",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
