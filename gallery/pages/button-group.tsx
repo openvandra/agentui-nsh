@@ -1,6 +1,6 @@
 // Gallery states for the button-group port; samples are fictional.
 import { signal } from "nsh";
-import { ButtonGroup, ButtonGroupText, ButtonGroupSeparator, Button, Input } from "agentui-nsh/ui";
+import { ButtonGroup, ButtonGroupText, Button, Input } from "agentui-nsh/ui";
 import { type Page, Row, Section } from "../page";
 const items = [
   { value: "acme", title: "acme", group: "Projects" },
@@ -33,7 +33,6 @@ export const page: Page = {
         <Section title="Vertical">
           <ButtonGroup orientation="vertical">
             <Button variant="outline">First</Button>
-            <ButtonGroupSeparator orientation="horizontal" />
             <Button variant="outline">Last</Button>
           </ButtonGroup>
         </Section>
