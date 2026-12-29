@@ -378,6 +378,7 @@ pub fn register(registry: &mut Registry) {
         .register::<components::AgentAppRailBrand>()
         .register::<components::AgentAppRailFooter>()
         .register::<components::AgentAppRailItem>()
+        .register::<components::AgentAppRailLabel>()
         .register::<components::AgentAppRailMenu>()
         .register::<components::AgentAppSidebar>()
         .register::<components::AgentAppSidebarTitle>()

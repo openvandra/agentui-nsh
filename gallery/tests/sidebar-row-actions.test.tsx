@@ -1,5 +1,4 @@
-// Conversation row keeps the status column pinned at the end and crossfades More in place
-// on keyboard focus and pointer hover without shifting row contents.
+// The last item gives way to More without moving the preceding columns.
 import { test, open, expect } from "nsh/test";
 test("MarkAtTheEnd reveals More on keyboard focus and pointer hover without shifting status", async () => {
   const app = await open("fixtures/sidebar-row-actions.tsx", { platform: "macos", width: 1000, height: 800 });
@@ -27,4 +26,28 @@ test("MarkAtTheEnd reveals More on keyboard focus and pointer hover without shif
   await app.hover(more);
   await app.waitFor("text:Running");
   expect(app.count("text:Running")).toBe(1);
+});
+
+test("a standalone row keeps status, mark and time in order when More appears", async () => {
+  const app = await open("fixtures/sidebar-row-actions.tsx", { platform: "macos", width: 1000, height: 800 });
+  const row = "id:sidebar-row:review";
+  const status = "id:sidebar-status:review";
+  const mark = row + " >> role:image[Local]";
+  const time = row + " >> text:刚刚";
+  const more = "role:button[More for Review changes]";
+  for (const timed of [true, false]) {
+    const before = app.layout(status)!;
+    const icon = app.layout(mark)!;
+    expect(before.x + before.width).toBeLessThan(icon.x);
+    if (timed) expect(icon.x + icon.width).toBeLessThan(app.layout(time)!.x);
+    await app.hover(row);
+    await app.waitFor(more);
+    expect(app.layout(status)!.x).toBe(before.x);
+    expect(app.viewStyle(status)?.effectiveOpacity).toBe(1);
+    expect(app.viewStyle(mark)?.effectiveOpacity).toBe(timed ? 1 : 0);
+    if (timed) expect(icon.x + icon.width).toBeLessThan(app.layout(more)!.x);
+    await app.hover("id:toggle-time");
+    await app.press("id:toggle-time");
+    await app.waitUntil(() => app.count(time) === (timed ? 0 : 1));
+  }
 });

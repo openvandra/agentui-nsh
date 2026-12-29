@@ -20,7 +20,7 @@ const allRowIds = [
   "toggle-row",
 ] as const;
 
-// Expected rightmost status mark label per row:
+// Expected status mark label per row:
 // - Own status uses its own label (and takes priority over collapsed children).
 // - Rollup from collapsed children uses the subconversation label.
 // - Viewed child failures (localStatus) do not roll up to the parent.
@@ -65,7 +65,7 @@ function assertStatusColumnAligned(app: App) {
     }
   }
 
-  // Folded disclosures sit strictly to the left of the rightmost status column.
+  // Folded disclosures remain separate from the status, mark and time columns.
   for (const id of ["folded-parent", "folded-own-status", "folded-quiet-error", "folded-timed"]) {
     const foldedStatus = app.layout(`id:sidebar-status:${id}`)!;
     const foldedMore = app.layout(`id:sidebar-more:${id}`)!;
@@ -76,13 +76,13 @@ function assertStatusColumnAligned(app: App) {
     expect(rightEdge(foldedMore)).toBeLessThan(foldedStatus.x);
   }
 
-  // Wide timestamp sits strictly left of `> N`, and mark sits strictly left of status.
+  // From the title outwards: disclosure, status, optional mark, time.
   const timedText = app.layout("text:12/28 18:30")!;
-  const timedMore = app.layout("id:sidebar-more:folded-timed")!;
-  expect(rightEdge(timedText)).toBeLessThan(timedMore.x);
+  expect(timedText.x).toBeGreaterThan(expectedRight);
   const locMark = app.layout("id:sidebar-mark:marked-row")!;
   const locStatus = app.layout("id:sidebar-status:marked-row")!;
-  expect(rightEdge(locMark)).toBeLessThan(locStatus.x);
+  expect(locMark.x).toBeGreaterThan(rightEdge(locStatus));
+  expect(rightEdge(locMark)).toBeLessThan(timedText.x);
 
   return expectedRight;
 }
@@ -176,7 +176,9 @@ for (const windowWidth of [1024, 900]) {
       expect(hoverTitle.width).toBe(restTitle.width);
       expect(Math.abs(rightEdge(hoverSlot) - expectedRight)).toBeLessThanOrEqual(0.5);
       expect(hoverSlot.x).toBe(restSlot.x);
-      expect(app.viewStyle(`id:sidebar-status:${target.id}`)?.effectiveOpacity).toBe(0);
+      expect(app.viewStyle(`id:sidebar-status:${target.id}`)?.effectiveOpacity).toBe(1);
+      expect(app.viewStyle(`id:sidebar-time:${target.id}`)?.effectiveOpacity).toBe(0);
+      expect(rightEdge(hoverSlot)).toBeLessThan(menu.x);
       expect(app.viewStyle(menuSel)?.effectiveOpacity).toBe(1);
       expect(app.accessibility(menuSel)?.name).toBe(`More for ${target.title}`);
       if (target.tooltip) {
@@ -200,6 +202,28 @@ for (const windowWidth of [1024, 900]) {
     assertStatusColumnAligned(app);
   }, 60000);
 }
+
+test("a long time leaves room for other titles and the fold button", async () => {
+  const app = await open("fixtures/sidebar-status-alignment.tsx", {
+    platform: "macos",
+    width: 1024,
+    height: 760,
+  });
+  const time = () => app.layout("id:sidebar-time:folded-timed")!;
+  const original = time().width;
+  await app.press("id:toggle-time");
+  await app.waitUntil(() => time().width > original);
+  const title = app.layout("id:sidebar-title:folded-timed")!;
+  const disclosure = app.layout("id:sidebar-more:folded-timed")!;
+  expect(time().clipped).toBe(false);
+  expect(time().width).toBe(96);
+  expect(title.width).toBeGreaterThan(0);
+  expect(rightEdge(title)).toBeLessThanOrEqual(disclosure.x);
+  expect(rightEdge(disclosure)).toBeLessThan(app.layout("id:sidebar-status:folded-timed")!.x);
+  expect(app.layout("id:sidebar-title:toggle-row")!.width).toBeGreaterThan(80);
+  await app.press("id:toggle-time");
+  await app.waitUntil(() => time().width === original);
+});
 
 touchTest("phone sidebar sheet keeps status column aligned and disclosure left of status", async () => {
   const app = await open("fixtures/sidebar-status-alignment.tsx", {

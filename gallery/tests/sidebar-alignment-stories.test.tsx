@@ -9,6 +9,8 @@ function aligned(app: App, phone = false) {
     add = app.layout("role:button[Add project]")!,
     create = app.layout("role:button[New conversation]")!;
   const end = count.x + count.width;
+  const heading = app.layout("role:navigation >> text:Projects")!;
+  expect(Math.abs(heading.y + heading.height / 2 - add.y - add.height / 2)).toBeLessThanOrEqual(1);
   // Native ui IconButton centers the sm 14pt plus and default 16pt pencil.
   expect(Math.abs(add.x + add.width / 2 + 7 - end)).toBeLessThanOrEqual(1);
   expect(Math.abs(create.x + create.width / 2 + 8 - end)).toBeLessThanOrEqual(1);

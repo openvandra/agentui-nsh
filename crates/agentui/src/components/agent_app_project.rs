@@ -576,6 +576,13 @@ fn conversation_item(
     let linked = move || d.href.with(Option::is_some) || d.selectable.get();
     let href = move || d.href.with(|h| h.as_ref().and_then(|h| h(target())));
     let phone = matches!(idiom(), Idiom::Phone);
+    // A status by itself belongs inside the row's outline and hit area. Keep
+    // interactive controls separate and preserve the shared column after facts.
+    let needs_column = move || {
+        facts.get() > 0
+            || d.conversation_actions.with(Option::is_some)
+            || d.conversation_menu.with(Option::is_some)
+    };
     let actions = move || {
         view()
             .flex_row()
@@ -657,7 +664,7 @@ fn conversation_item(
             }
         })
         .on_open(move |_: &SharedString| select2(target()))
-        .actions(actions())
+        .actions(when(needs_column, actions))
         .child(when(
             move || c.with(|c| c.drawn_icon) && d.render_icon.with(Option::is_some),
             move || {
@@ -755,6 +762,10 @@ fn conversation_item(
                     },
                 )
             },
+        ))
+        .child(when(
+            move || !needs_column() && c.with(|c| c.status.is_some()),
+            actions,
         ))
         .into_element()
 }

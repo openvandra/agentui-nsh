@@ -11,14 +11,14 @@
 //! the panels are nsh-base's resizable panel group beside the main area,
 //! the crate's held Sheet over it, its Drawer on a phone.
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentApp
-// source-sha256: 4d018a6050292d7a057b66dbaafd750f3b3e61c2263fa5361c54e16cd5bb615c
-// source-rev: 00d0a93
+// source-sha256: 4e6bf2e6b03d99504ff8d34c82e1072e455d5b6a702064c59390e162b151c5e4
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#useAgentAppLayout
-// source-sha256: f60ca040951c66872cbea77e1447e34e68eddd0605d122b392fd167d7ea30a02
-// source-rev: 00d0a93
+// source-sha256: 5da2a8c52d383266955bc499c86852da0bb7139f5dd4ef99ddb48927ece58df7
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#Titlebar
-// source-sha256: 8980223d0f0819db91d51f0f884149833112f58bd4b6acf9199a527efefc77fd
-// source-rev: 00d0a93
+// source-sha256: 5246c2c026f92919f07a5823af18ff2446a78a84962b26083c5eba6bcaaf27bc
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#TitlebarButton
 // source-sha256: 5d43cc436887787ae4ea0e00b88a1c8ac3b622f1b005c83f40bd57782de6e4a7
 // source-rev: 00d0a93
@@ -26,20 +26,20 @@
 // source-sha256: 560c725dfcd2f3e9aeb7d55743dd0e85cb61cb42c8851a3e90e7a20d4b44461d
 // source-rev: 00d0a93
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentAppHeader
-// source-sha256: 7f481a10ed5aa5f7274bcebb82ed098083858f2f8eab0ecd44fe647ede7ed847
-// source-rev: 00d0a93
+// source-sha256: 5c1bfcf9122bd23f948bbfc0710e7e0b89cee60992250aadb12e78c973197e27
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentAppColumn
 // source-sha256: 6c6ad542d2a213c5ab2184e1bb7119473c7c94a48b4d9402352ebfebfa3af4f3
 // source-rev: 00d0a93
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentAppDock
-// source-sha256: c85baf7e854732f63a7c9667830f027c5cf45bad4d5cd7e9f5a18aa0fb910c60
-// source-rev: 00d0a93
+// source-sha256: 133398d1cb95e8a9cf0e4be13e89a68fbbbad2907edacc6e8bafcaa5848350f1
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentAppStart
-// source-sha256: c4ebb6ac9461449ad272916205504033642aff0973ec5b2d17d7077ab90eb910
-// source-rev: 00d0a93
+// source-sha256: 32e2eb976a1bd921fbee1e123d7e3d22bc097a7fbd9fdad651645312336a8ba2
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentAppPanels
-// source-sha256: be2ddf8d9ca491d92971c039d248cd3ec55c7d9ab0faaa10c1b31dbcf5b9754a
-// source-rev: 00d0a93
+// source-sha256: bf5a6d29a637de60e026468b1d717fa216772cd2f267f761b619c188ac61d758
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#PanelBar
 // source-sha256: 6a581034a8a0c38edde9f79785a4d8bd7b783ce2bfd60f86ef8ea67d493a0f77
 // source-rev: 00d0a93
@@ -47,8 +47,8 @@
 // source-sha256: 371ba85b4de839a458040ab4a4d8ac0ba748e473560229bc69a2fd453ca4f474
 // source-rev: 00d0a93
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentAppPanelExpand
-// source-sha256: c24f4b8a17ac645f3363b45002f6beab166de7b9b711726b3ff227f024390add
-// source-rev: 00d0a93
+// source-sha256: 449293e53a3faff52b7cc5c0cc43a5c127eb5634cf0f6341398de65c43f5bde0
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app.tsx#AgentAppPanelClose
 // source-sha256: d49be665ff5af20931e1c1ced0d0ab9a05256a02d694732072612b23952ec530
 // source-rev: 00d0a93
@@ -122,6 +122,8 @@ pub struct Layout {
     pub folded: Memo<bool>,
     /// The rail has the sidebar's button, a new conversation and search.
     pub rail_controls: Memo<bool>,
+    /// Names are visible beside the icons in the app's column.
+    pub rail_labels: Memo<bool>,
     /// The sidebar's button's name.
     pub toggle_label: Memo<SharedString>,
     /// The sidebar's buttons, for the rail while it is folded.
@@ -221,6 +223,7 @@ pub fn use_agent_app_layout() -> Layout {
         phone: computed(|| matches!(shell::idiom(), Idiom::Phone)),
         folded: no,
         rail_controls: no,
+        rail_labels: no,
         toggle_label: computed(|| SharedString::from("Toggle Sidebar")),
         sidebar_actions: signal(None),
         book: no,
@@ -354,6 +357,9 @@ pub struct AgentAppProps {
     /// An AgentAppRail: the app's areas. Drawn by its renderer where it
     /// shows: the column (`menu: false`) or a phone's bar (`menu: true`).
     pub rail: Prop<Option<Renderer<RailMode>>>,
+    /// Show names beside the rail icons. Phones keep the menu and books the narrow column.
+    #[prop(default)]
+    pub rail_labels: Prop<bool>,
     /// The sidebar's width at first, in points (default 240, 268 on a touch screen).
     pub default_sidebar_width: Prop<Option<f64>>,
     /// The idiom as the app's JS sees it, `"phone"`, `"pad"` or `"desktop"`
@@ -974,6 +980,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         coarse,
         area: area.get(),
         rail: has_rail.get(),
+        rail_labels: props.rail_labels.get(),
         rail_in_sidebar: rail_in_sidebar.get(),
         width: dragged
             .get()
@@ -1005,11 +1012,10 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
     if use_context::<crate::shell::fold::FoldStore>().is_none() {
         crate::shell::fold::provide_fold_store(Default::default());
     }
-    let column = computed(move || !rail_in_sidebar.get() && has_rail.get());
     let cards = computed(move || folded.get() && sidebar_inset.get() == Some(true));
     let titlebar_on =
         computed(move || props.titlebar.get() && (!handset || (shell_bar.get() && !phone.get())));
-    let rail_width = computed(move || if column.get() { shape::RAIL_WIDTH } else { 0.0 });
+    let rail_width = computed(move || input.get().column_width(folded.get()));
     // agentui's main area (`tabIndex={-1}`): focused by the skip link and
     // by a closing panel with no trigger, no stop of Tab otherwise. nsh has
     // no such focus, so the area is a stop while the focus is sent there,
@@ -1025,6 +1031,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         phone,
         folded,
         rail_controls: folded,
+        rail_labels: computed(move || rail_width.get() == shape::LABELLED_RAIL_WIDTH),
         toggle_label: computed(move || props.labels.get().toggle_sidebar),
         sidebar_actions: signal(None),
         book,
@@ -1173,7 +1180,7 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
         )
         // The column at the start edge from 640pt: the app's rail, or, folded, the sidebar's own.
         .child(when(
-            move || !phone.get() && !rail_in_sidebar.get() && (has_rail.get() || folded.get()),
+            move || rail_width.get() > 0.0,
             move || {
                 // As tall as the app (agentui's column in the wrapper's row).
                 view().flex_row().flex_shrink_0().self_stretch().child(
@@ -1189,6 +1196,15 @@ pub fn AgentApp(props: AgentAppProps, cx: Scope<AgentAppEvent>) -> impl IntoElem
                 render
                     .render("sidebar", SidebarAt {})
                     .test_id("agent-app-sidebar")
+                    // Keep the sliding sidebar inside its column without raising
+                    // the rail in Tab order. Sheets must escape their zero-width host.
+                    .style_with(move |s| {
+                        if rail_width.get() > 0.0 && !folded.get() {
+                            s.overflow_hidden()
+                        } else {
+                            s
+                        }
+                    })
                     .flex_row()
                     .flex_shrink_0()
                     .self_stretch()

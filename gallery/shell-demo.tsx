@@ -1,5 +1,5 @@
 // Fictional shell fixtures shared by the shell gallery pages; navigation stays local to each demo.
-import { signal, View } from "nsh";
+import { signal, Text as NativeText, View } from "nsh";
 import { Composer, type ComposerValue, AgentAppProject, AgentAppSidebar, AgentAppAreaSidebar, AgentApp, AgentAppHeader, AgentAppPanels, AgentAppPanelTrigger, AgentAppPanelExpand, AgentAppStart, AgentAppDock, AgentAppRail, AgentAppRailBrand, AgentAppRailItem, AgentAppRailFooter } from "agentui-nsh";
 import type { AppCurrent, AppSidebarGroup } from "agentui/native";
 import { Button, Text, Input, DropdownMenuItem } from "agentui-nsh/ui";
@@ -110,7 +110,13 @@ export function ShellDemo(props: {
               when={area() === "Files"}
               else={
                 <AgentAppSidebar
-                  header={<Text weight="medium">acme</Text>}
+                  // These slots can mount while the sidebar is closed. Give them
+                  // native text roots before they first appear in a sheet.
+                  header={
+                    <NativeText class="text-(length:--text-sm) leading-(--leading-sm) font-medium text-foreground">
+                      acme
+                    </NativeText>
+                  }
                   groups={shellGroups}
                   layout={props.tree ? "tree" : "list"}
                   defaultGroupBy={props.grouped ? "group" : "project"}
@@ -136,9 +142,9 @@ export function ShellDemo(props: {
                   onSearch={() => result.set("Search requested")}
                   onAddProject={(group) => result.set(`Add in ${group ?? "none"}`)}
                   footer={
-                    <Text size="xs" tone="muted">
+                    <NativeText class="text-(length:--text-xs) leading-(--leading-xs) text-muted-foreground">
                       sam · example.com
-                    </Text>
+                    </NativeText>
                   }
                 />
               }
