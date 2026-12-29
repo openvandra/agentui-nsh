@@ -45,6 +45,9 @@ function declaredIn(type: Type): string {
 }
 
 function isReactNode(checker: Checker, type: Type): boolean {
+  // ReactNode[] starts with a node's name. Let the array mapper handle
+  // the collection and classify only its item as a node.
+  if (checker.isArrayType(type)) return false;
   const name = type.aliasSymbol?.name ?? type.getSymbol()?.name ?? "";
   const text = checker.typeToString(type);
   return (

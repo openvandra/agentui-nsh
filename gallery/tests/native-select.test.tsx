@@ -23,6 +23,21 @@ test("native select sizes and Field description retain their accessible meaning"
   // agentui's Field does not describe its control (no aria-describedby): the TSX library's did.
   expect(app.accessibility("role:combobox[Default model]")?.description ?? null).toBe(null);
 });
+test("native select keeps a readable grouped menu after choosing a short value", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 800 });
+  await app.press("id:page:native-select");
+  await app.press("role:combobox[Project]");
+  await app.press("role:option[acme]");
+  await app.press("role:combobox[Project]");
+  const list = app.layout("role:listbox")!,
+    row = app.layout("role:option[example.com]")!,
+    title = app.layout("role:option[example.com] >> text:example.com")!;
+  expect(list.width).toBeGreaterThan(app.layout("role:combobox[Project]")!.width);
+  expect(row.x - list.x).toBe(4);
+  expect(row.height).toBe(32);
+  expect(title.height).toBe(20);
+  expect(app.viewStyle("role:option[Unavailable]")!.effectiveOpacity).toBe(0.5);
+});
 test("disabled native select refuses opening", async () => {
   const app = await open("./fixtures/native-select-stories.tsx", { platform: "macos" });
   expect(app.enabled("role:combobox[Disabled model]")).toBe(false);

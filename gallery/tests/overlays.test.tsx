@@ -55,6 +55,13 @@ for (const name of ["sheet", "drawer", "phone-sheet"]) {
     await app.press(`id:page:${name}`);
     await app.press("id:open:bottom");
     expect(app.count("role:dialog[Details]")).toBe(1);
+    if (name === "phone-sheet") {
+      const panel = app.layout("role:dialog[Details]")!,
+        button = app.layout("id:close")!;
+      expect(button.x - panel.x).toBe(16);
+      expect(panel.x + panel.width - button.x - button.width).toBe(16);
+      expect(app.layout("text:Review the sample workspace.")!.x).toBe(button.x);
+    }
     await app.press("id:close");
     await app.wait(500);
     expect(app.count("id:close")).toBe(0);

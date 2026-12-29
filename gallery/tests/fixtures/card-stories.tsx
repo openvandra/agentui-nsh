@@ -54,7 +54,15 @@ mount(() => {
               </CardAction>
             </CardHeader>
             <CardContent>
-              <Text>Card with action</Text>
+              <View testID="card-block">
+                <Text>Card with action</Text>
+              </View>
+              <Button testID="settings" variant="outline" onPress={() => result.set("Settings opened")}>
+                Settings
+              </Button>
+              <Button testID="full-settings" class="w-full" variant="outline">
+                Settings
+              </Button>
             </CardContent>
           </Card>
         </View>
