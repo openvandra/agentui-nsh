@@ -26,6 +26,6 @@ phoneTest("PhoneSidebar names navigation and keeps folded marks clear of always-
   const create = "role:button[New conversation in app]";
   const box = app.layout(create)!;
   await app.press(create, { position: { x: box.width / 2, y: -7 } });
-  expect(app.count("role:dialog")).toBe(0);
+  await app.waitUntil(() => app.count("role:dialog") === 0);
   expect(app.texts()).toContain("New:app");
 });
