@@ -8,8 +8,11 @@
 //! (send, stop).
 //!
 //! Its keys are agentui's: Return sends where `submit_on_enter` (desktop
-//! by default), Shift+Return breaks the line, ⌘/Ctrl+Return sends to
-//! interrupt, Escape stops a running response. Keys an input method takes
+//! by default), Shift+Return and Option/Alt+Return break the line,
+//! ⌘/Ctrl+Return sends (inverting queue/steer while running when Return sends;
+//! in newline mode ⌘/Ctrl+Return sends with the default follow-up and
+//! ⌘/Ctrl+Shift+Return inverts it), Tab queues a non-empty follow-up while a
+//! response runs, and Escape stops a running response. Keys an input method takes
 //! while it composes never reach these (nsh's view hands the plugins no
 //! key during a composition), so CJK input never sends mid-composition.
 //! The text grows from one line to eight, then scrolls; after a send the
@@ -824,12 +827,25 @@ pub enum ComposerEditing {
     Queued,
 }
 
+/// How a submission was triggered from the keyboard or button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubmitMode {
+    /// Primary send action (uses the configured `follow_up` mode while running).
+    Default,
+    /// Modified send action (flips Queue <-> Steer while running).
+    Interrupt,
+    /// Explicit queue shortcut (`Tab` while running): always queues.
+    Queue,
+}
+
 /// A key the editor's plugin took, for the composer to act on.
 #[derive(Debug, Clone, PartialEq)]
 enum ComposerKey {
     Submit {
         interrupt: bool,
     },
+    /// Tab while running with non-empty content: queue for the next turn.
+    Queue,
     Stop,
     /// Up on an empty box (or while recalling): an older sent message.
     Older,
@@ -900,6 +916,10 @@ impl KeyQueue {
 struct ComposerKeys {
     queue: KeyQueue,
     submit_on_enter: Arc<AtomicBool>,
+    /// Running with follow-ups enabled, not editing, and submit allowed.
+    queueable: Arc<AtomicBool>,
+    /// Row attachments held outside the editor document.
+    has_attachments: Arc<AtomicBool>,
     stops: Arc<AtomicBool>,
     /// Sent messages to recall.
     history: Arc<AtomicBool>,
@@ -1004,15 +1024,28 @@ impl PluginSpec for ComposerKeys {
             return true;
         }
         match event.key.as_str() {
-            "Enter" if !event.shift && !event.alt => {
-                // ⌘/Ctrl+Return sends, a newline mode's too.
-                if !modified && !self.submit_on_enter.load(Ordering::Relaxed) {
-                    return false;
+            "Enter" if !event.alt => {
+                let enter_sends = self.submit_on_enter.load(Ordering::Relaxed);
+                if enter_sends {
+                    // Return sends; ⌘/Ctrl+Return flips queue/steer while
+                    // running; Shift+Return (and Option/Alt+Return) breaks the line.
+                    if event.shift {
+                        return false;
+                    }
+                    self.queue.push(ComposerKey::Submit {
+                        interrupt: modified,
+                    });
+                    true
+                } else if modified {
+                    // In newline mode (or expanded): ⌘/Ctrl+Return sends using
+                    // the default follow-up; ⌘/Ctrl+Shift+Return flips it.
+                    self.queue.push(ComposerKey::Submit {
+                        interrupt: event.shift,
+                    });
+                    true
+                } else {
+                    false
                 }
-                self.queue.push(ComposerKey::Submit {
-                    interrupt: modified,
-                });
-                true
             }
             "ArrowUp"
                 if plain
@@ -1024,7 +1057,14 @@ impl PluginSpec for ComposerKeys {
                 true
             }
             "Tab" if plain => {
-                self.queue.push(ComposerKey::TabForward);
+                if self.queueable.load(Ordering::Relaxed)
+                    && (self.has_attachments.load(Ordering::Relaxed)
+                        || !is_empty(&read_value(state)))
+                {
+                    self.queue.push(ComposerKey::Queue);
+                } else {
+                    self.queue.push(ComposerKey::TabForward);
+                }
                 true
             }
             // Shift+Tab outside code: back out of the text, to what is
@@ -2062,7 +2102,7 @@ pub struct ComposerCx {
     /// Dismissal of inline completion via Escape.
     dismiss_completion: Stored<Rc<dyn Fn()>>,
     set_value: Stored<Rc<dyn Fn(ComposerValue)>>,
-    submit: Stored<Rc<dyn Fn(bool)>>,
+    submit: Stored<Rc<dyn Fn(SubmitMode)>>,
     stop: Stored<Rc<dyn Fn()>>,
     escape: Stored<Rc<dyn Fn()>>,
     add_files: Stored<Rc<dyn Fn(ComposerAddFiles)>>,
@@ -2811,7 +2851,7 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
             Rc::new(move || cx.emit(ComposerEvent::CompletionDismiss)) as Rc<dyn Fn()>
         ),
         set_value: stored(set_value),
-        submit: stored(Rc::new(move |interrupt: bool| {
+        submit: stored(Rc::new(move |how: SubmitMode| {
             if untracked(|| disabled.get() || submit_disabled.get()) {
                 return;
             }
@@ -2823,11 +2863,17 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
             let running = untracked(|| status.get()) == ComposerStatus::Running;
             let edits = untracked(|| editing.get()) != ComposerEditing::None;
             let mode = untracked(|| follow_up.get());
-            let follow_up = match (running && !edits, mode, interrupt) {
-                (false, _, _) | (_, ComposerFollowUp::Send, _) => ComposerFollowUp::Send,
-                (true, ComposerFollowUp::Queue, true) => ComposerFollowUp::Steer,
-                (true, ComposerFollowUp::Steer, true) => ComposerFollowUp::Queue,
-                (true, m, false) => m,
+            let (interrupt, follow_up) = match (running && !edits, mode, how) {
+                (false, _, SubmitMode::Interrupt) => (true, ComposerFollowUp::Send),
+                (false, _, _) | (_, ComposerFollowUp::Send, _) => (false, ComposerFollowUp::Send),
+                (true, ComposerFollowUp::Queue, SubmitMode::Interrupt) => {
+                    (true, ComposerFollowUp::Steer)
+                }
+                (true, ComposerFollowUp::Steer, SubmitMode::Interrupt) => {
+                    (true, ComposerFollowUp::Queue)
+                }
+                (true, _, SubmitMode::Queue) => (false, ComposerFollowUp::Queue),
+                (true, m, SubmitMode::Default) => (false, m),
             };
             cx.emit(ComposerEvent::Submit(ComposerSubmission {
                 value: message,
@@ -2845,7 +2891,7 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
             if let Some(s) = session.with(|s| s.clone()) {
                 s.focus();
             }
-        }) as Rc<dyn Fn(bool)>),
+        }) as Rc<dyn Fn(SubmitMode)>),
         stop: stored(Rc::new(stop) as Rc<dyn Fn()>),
         escape: stored(Rc::new(|| {}) as Rc<dyn Fn()>),
         add_files: stored(Rc::new(move |files: ComposerAddFiles| {
@@ -2978,7 +3024,11 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
         let f = cxv.submit.with(|f| f.clone());
         let interrupt = cxv.click_interrupt.get_untracked();
         cxv.click_interrupt.set(false);
-        f(interrupt);
+        f(if interrupt {
+            SubmitMode::Interrupt
+        } else {
+            SubmitMode::Default
+        });
     });
     // The sheet closed: the focus goes back to its button (a drawer's
     // trigger takes it back, agentui's), so it stays in use.
@@ -3526,11 +3576,14 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
     let enter = Arc::new(AtomicBool::new(untracked(|| {
         composer.submit_on_enter.get()
     })));
+    let queueable = Arc::new(AtomicBool::new(false));
+    let has_attachments = Arc::new(AtomicBool::new(false));
     let stops = Arc::new(AtomicBool::new(false));
     let has_history = Arc::new(AtomicBool::new(false));
     let recalling = Arc::new(AtomicBool::new(false));
     {
         let (enter, stops) = (enter.clone(), stops.clone());
+        let (queueable, has_attachments) = (queueable.clone(), has_attachments.clone());
         let (has_history, recalling) = (has_history.clone(), recalling.clone());
         // Expanded, Return breaks the line.
         effect(move || {
@@ -3538,6 +3591,24 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
                 composer.submit_on_enter.get() && !composer.expanded.get(),
                 Ordering::Relaxed,
             )
+        });
+        effect(move || {
+            queueable.store(
+                composer.status.get() == ComposerStatus::Running
+                    && composer.follow_up.get() != ComposerFollowUp::Send
+                    && composer.editing.get() == ComposerEditing::None
+                    && !composer.disabled.get()
+                    && !composer.submit_disabled.get(),
+                Ordering::Relaxed,
+            );
+        });
+        effect(move || {
+            has_attachments.store(
+                composer
+                    .value
+                    .with(|v| v.iter().any(|p| p.attachment.is_some())),
+                Ordering::Relaxed,
+            );
         });
         // Escape stops a running response, or cancels an edit, or ends a
         // recall.
@@ -3602,7 +3673,13 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
     let line_break: Vec<(String, BoxCommand)> = kit::hard_break_keys(&schema, false)
         .into_iter()
         .filter(|(k, _)| k == "Shift-Enter")
-        .flat_map(|(k, c)| [(k, c.clone()), ("Enter".into(), c)])
+        .flat_map(|(k, c)| {
+            [
+                (k, c.clone()),
+                ("Alt-Enter".into(), c.clone()),
+                ("Enter".into(), c),
+            ]
+        })
         .collect();
     // Escape in an opened item's list goes back out of it, before the
     // trigger's plugin dismisses the list.
@@ -3652,6 +3729,8 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
         Arc::new(ComposerKeys {
             queue: queue.clone(),
             submit_on_enter: enter,
+            queueable,
+            has_attachments,
             stops,
             history: has_history,
             recalling,
@@ -3814,7 +3893,15 @@ pub fn ComposerEditor(props: ComposerEditorProps) -> impl IntoElement {
             match queue.next().await {
                 ComposerKey::Submit { interrupt } => {
                     let f = composer.submit.with(|f| f.clone());
-                    f(interrupt);
+                    f(if interrupt {
+                        SubmitMode::Interrupt
+                    } else {
+                        SubmitMode::Default
+                    });
+                }
+                ComposerKey::Queue => {
+                    let f = composer.submit.with(|f| f.clone());
+                    f(SubmitMode::Queue);
                 }
                 ComposerKey::Stop => {
                     let f = composer.escape.with(|f| f.clone());

@@ -2401,3 +2401,138 @@ fn hold_cover_hides_while_running_or_disabled_on_touch() {
         })
         .unwrap();
 }
+
+#[component]
+fn ShortcutModes() -> impl IntoElement {
+    let value = signal(Vec::<ComposerPart>::new());
+    let status = signal(ComposerStatus::Ready);
+    let submit_on_enter = signal(true);
+    let follow_up = signal(ComposerFollowUp::Steer);
+    let sent = signal(String::new());
+    let mode = signal(String::new());
+    let toolbar_clicks = signal(0u32);
+    view()
+        .child(
+            components::composer()
+                .value(move || Some(value.get()))
+                .status(status)
+                .submit_on_enter(move || Some(submit_on_enter.get()))
+                .follow_up(follow_up)
+                .on_value_change(move |e: &components::ComposerEvent| {
+                    if let components::ComposerEvent::ValueChange(v, _) = e {
+                        value.set(v.clone());
+                    }
+                })
+                .on_submit(move |s: &components::ComposerSubmission| {
+                    sent.set(text_of(&s.value));
+                    mode.set(format!("{:?} {}", s.follow_up, s.interrupt));
+                    value.set(Vec::new());
+                })
+                .child(components::composer_editor())
+                .child(
+                    components::composer_toolbar()
+                        .child(
+                            components::composer_button()
+                                .on_press(move || toolbar_clicks.update(|n| *n += 1))
+                                .child(text("Tool")),
+                        )
+                        .child(components::composer_submit()),
+                ),
+        )
+        .child(text(move || format!("Draft: {}", text_of(&value.get()))))
+        .child(text(move || format!("Sent: {}", sent.get())))
+        .child(text(move || format!("Mode: {}", mode.get())))
+        .child(text(move || {
+            format!("ToolClicks: {}", toolbar_clicks.get())
+        }))
+        .child(
+            view()
+                .test_id("set-running")
+                .on_press(move || status.set(ComposerStatus::Running))
+                .child(text("Run")),
+        )
+        .child(
+            view()
+                .test_id("set-mod-enter")
+                .on_press(move || submit_on_enter.set(false))
+                .child(text("ModEnter")),
+        )
+        .child(
+            view()
+                .test_id("set-queue")
+                .on_press(move || follow_up.set(ComposerFollowUp::Queue))
+                .child(text("QueueDefault")),
+        )
+}
+
+#[test]
+fn option_enter_breaks_line_and_mod_enter_mode_uses_shift_to_flip_follow_up() {
+    let mut app = start::<ShortcutModes>();
+    app.wait_for("id:composer:editor").unwrap();
+
+    // Option/Alt+Enter inserts a line break even when Enter sends.
+    app.type_text("id:composer:editor", "Line1").unwrap();
+    app.press_key("alt+enter").unwrap();
+    app.type_text("id:composer:editor", "Line2").unwrap();
+    app.wait_for("Draft: Line1\nLine2").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("Sent: Line1\nLine2").unwrap();
+    app.wait_for("Mode: Send false").unwrap();
+
+    // Switch to Cmd/Ctrl+Enter sends, Enter inserts newline, running with Queue default.
+    app.press("id:set-mod-enter").unwrap();
+    app.press("id:set-running").unwrap();
+    app.press("id:set-queue").unwrap();
+
+    app.type_text("id:composer:editor", "First").unwrap();
+    app.press_key("enter").unwrap();
+    app.press_key("enter").unwrap();
+    app.type_text("id:composer:editor", "Second").unwrap();
+    app.wait_for("Draft: First\n\nSecond").unwrap();
+
+    // Cmd+Enter sends with the default follow-up (Queue, not inverted to Steer).
+    app.press_key("meta+enter").unwrap();
+    app.wait_for("Sent: First\n\nSecond").unwrap();
+    app.wait_for("Mode: Queue false").unwrap();
+
+    // Cmd+Shift+Enter flips Queue -> Steer.
+    app.type_text("id:composer:editor", "Urgent").unwrap();
+    app.press_key("meta+shift+enter").unwrap();
+    app.wait_for("Sent: Urgent").unwrap();
+    app.wait_for("Mode: Steer true").unwrap();
+}
+
+#[test]
+fn tab_queues_non_empty_follow_up_while_running_and_tabs_focus_when_empty() {
+    let mut app = start::<ShortcutModes>();
+    app.wait_for("id:composer:editor").unwrap();
+    app.press("id:set-running").unwrap();
+
+    // Default follow-up is Steer: Enter steers, Tab explicitly queues.
+    app.type_text("id:composer:editor", "steer me").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("Sent: steer me").unwrap();
+    app.wait_for("Mode: Steer false").unwrap();
+
+    app.type_text("id:composer:editor", "queue me").unwrap();
+    app.press_key("tab").unwrap();
+    app.wait_for("Sent: queue me").unwrap();
+    app.wait_for("Mode: Queue false").unwrap();
+    app.wait_for("Draft: ").unwrap();
+
+    // Empty editor while running: Tab still moves focus to the toolbar button.
+    app.press_key("tab").unwrap();
+    app.settle();
+    app.press_key("space").unwrap();
+    app.wait_for("ToolClicks: 1").unwrap();
+
+    // Non-empty draft while focus is outside the editor: Tab does not queue it.
+    app.type_text("id:composer:editor", "stay put").unwrap();
+    app.wait_for("Draft: stay put").unwrap();
+    app.press("id:set-running").unwrap();
+    app.settle();
+    app.press_key("tab").unwrap();
+    app.settle();
+    assert!(app.screen().texts().contains(&"Draft: stay put"));
+    assert!(app.screen().texts().contains(&"Sent: queue me"));
+}
