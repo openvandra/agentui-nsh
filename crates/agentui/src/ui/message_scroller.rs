@@ -476,6 +476,17 @@ impl Scroller {
         self.new_intent(false);
     }
 
+    fn clear_stale_end(&self) {
+        self.holding_end.set(false);
+        self.state.update(|s| {
+            if s.distance <= AT_END {
+                s.distance = AT_END + 1.0;
+            }
+            s.at_end = false;
+            s.following = false;
+        });
+    }
+
     fn end_drag(self: &Rc<Self>) {
         self.places.borrow_mut().dragging = false;
         if self.reports.get_untracked() {
@@ -489,10 +500,19 @@ impl Scroller {
         let id = self.keys.with_untracked(|keys| keys.last().cloned());
         let p = self.places.borrow();
         let tail = match &id {
-            Some(id) => {
-                let Some(&tail) = p.rows.get(id) else { return };
-                tail
-            }
+            Some(id) => match p.rows.get(id) {
+                Some(&tail) => tail,
+                None => {
+                    // Other rows are mounted while the tail is not (and was not
+                    // just inserted this turn), so the viewport is away from the end.
+                    let unmounted_tail = !p.rows.is_empty() && !p.added.contains(id);
+                    drop(p);
+                    if unmounted_tail {
+                        self.clear_stale_end();
+                    }
+                    return;
+                }
+            },
             None => self.footer,
         };
         // A layout can remeasure the same position without moving it.
@@ -504,8 +524,21 @@ impl Scroller {
         spawn(async move {
             let viewport = list.measure();
             let last = tail.measure();
-            let (Some(viewport), Some(last), Some(me)) = (viewport.await, last.await, me.upgrade())
-            else {
+            let (viewport, last, Some(me)) = (viewport.await, last.await, me.upgrade()) else {
+                return;
+            };
+            let (Some(viewport), Some(last)) = (viewport, last) else {
+                let p = me.places.borrow();
+                let unmounted_tail = !p.disposed
+                    && p.jump_version == version
+                    && !p.rows.is_empty()
+                    && id
+                        .as_ref()
+                        .is_some_and(|id| !p.rows.contains_key(id) && !p.added.contains(id));
+                drop(p);
+                if unmounted_tail {
+                    me.clear_stale_end();
+                }
                 return;
             };
             let p = me.places.borrow();
@@ -516,16 +549,47 @@ impl Scroller {
             {
                 return;
             }
-            if !me.keys.with_untracked(|keys| keys.last() == id.as_ref()) {
-                drop(p);
-                me.end_drag();
-                return;
-            }
             let distance = last.page.y.0
                 + last.frame.size.height.0
                 + if id.is_some() { p.footer_height } else { 0.0 }
                 - viewport.page.y.0
                 - viewport.frame.size.height.0;
+            if !me.keys.with_untracked(|keys| keys.last() == id.as_ref()) {
+                // If rows were appended after the prior tail during confirmation,
+                // honor the confirmed end position instead of dropping follow on
+                // the newly appended row.
+                let appended = id
+                    .as_ref()
+                    .is_none_or(|prior| p.positions.contains_key(prior));
+                drop(p);
+                if appended {
+                    if id.is_none() || distance <= 0.5 {
+                        if me.pin_end() {
+                            me.state.update(|s| {
+                                s.distance = 0.0;
+                                s.at_end = true;
+                                s.following = true;
+                            });
+                            if me.reports.get_untracked() {
+                                me.measure(None);
+                            }
+                        }
+                    } else {
+                        me.holding_end.set(false);
+                        me.state.update(|s| {
+                            s.distance = (distance as f64).max(s.distance);
+                            s.at_end = s.distance <= AT_END;
+                            s.following = false;
+                        });
+                        if me.reports.get_untracked() {
+                            me.measure(None);
+                        }
+                    }
+                } else {
+                    me.end_drag();
+                }
+                return;
+            }
             drop(p);
             if distance <= 0.5 {
                 let mut p = me.places.borrow_mut();
@@ -2930,6 +2994,13 @@ mod tests {
             app.screen().matches("text:stale-following=false").unwrap(),
             "stale end event resumed following"
         );
+        app.wait(Duration::from_millis(180)).unwrap();
+        app.press("id:following").unwrap();
+        assert!(
+            app.screen().matches("text:empty-following=false").unwrap(),
+            "deferred end confirmation resumed following on tall last row: {:?}",
+            app.screen().texts()
+        );
         app.wait_for("text:Row m-29").unwrap();
     }
 
@@ -2942,6 +3013,13 @@ mod tests {
         assert!(
             app.screen().matches("text:stale-following=false").unwrap(),
             "stale end event resumed following"
+        );
+        app.wait(Duration::from_millis(180)).unwrap();
+        app.press("id:following").unwrap();
+        assert!(
+            app.screen().matches("text:empty-following=false").unwrap(),
+            "deferred end confirmation resumed following after short report: {:?}",
+            app.screen().texts()
         );
         app.wait_for("text:Row m-12").unwrap();
     }
@@ -3346,5 +3424,293 @@ mod tests {
             !s.matches("role:button[Scroll to end]").unwrap()
         })
         .unwrap();
+    }
+
+    #[test]
+    fn full_height_append_during_end_confirmation_follows_new_tail() {
+        #[component]
+        fn FullHeightAppendProbe() -> impl IntoElement {
+            let ids = signal(
+                (0..30)
+                    .map(|i| SharedString::from(format!("m-{i}")))
+                    .collect::<Vec<_>>(),
+            );
+            let status = signal(SharedString::from("ready"));
+            view()
+                .size_full()
+                .flex_col()
+                .child(
+                    view()
+                        .flex_row()
+                        .child(
+                            nsh_base::button()
+                                .test_id("confirm-append")
+                                .on_press(move || {
+                                    let s = scroller_of(Some(45.0)).unwrap();
+                                    s.start_drag();
+                                    s.end_drag();
+                                    ids.update(|v| {
+                                        let next = format!("m-{}", v.len());
+                                        v.push(next.into());
+                                    });
+                                })
+                                .child(text("ConfirmAppend")),
+                        )
+                        .child(
+                            nsh_base::button()
+                                .test_id("check")
+                                .on_press(move || {
+                                    let s = scroller_of(Some(45.0)).unwrap();
+                                    status.set(
+                                        format!("following={}", s.holding_end.get_untracked())
+                                            .into(),
+                                    );
+                                })
+                                .child(text("Check")),
+                        )
+                        .child(text(move || status.get())),
+                )
+                .child(
+                    view().test_id("viewport").h(px(300.0)).w(px(600.0)).child(
+                        message_scroller()
+                            .instance(Some(45.0))
+                            .test_id("list")
+                            .keys(move || ids.get())
+                            .render_item(|r: &MessageScrollerRow| {
+                                view()
+                                    .h(px(80.0))
+                                    .child(text(format!("Row {}", r.key)))
+                                    .into_element()
+                            }),
+                    ),
+                )
+        }
+
+        let root = nsh_testing::windowed_root::<FullHeightAppendProbe>()
+            .tokens(crate::theme::snapshot_tokens());
+        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(root)).unwrap();
+        app.wait_for("text:Row m-29").unwrap();
+        app.wait(Duration::from_millis(120)).unwrap();
+        app.press("id:confirm-append").unwrap();
+        app.wait(Duration::from_millis(240)).unwrap();
+        app.press("id:check").unwrap();
+        assert!(
+            app.screen().matches("text:following=true").unwrap(),
+            "lost follow after full-height append during end confirmation: {:?}",
+            app.screen().texts()
+        );
+        app.wait_for("text:Row m-30").unwrap();
+        let screen = app.screen();
+        let view = screen.layout("id:viewport").unwrap().unwrap().bounds;
+        let last = screen
+            .layout("id:list:message:m-30")
+            .unwrap()
+            .unwrap()
+            .bounds;
+        let gap = last.origin.y.0 + last.size.height.0 - view.origin.y.0 - view.size.height.0;
+        assert!(gap.abs() <= 1.0, "appended row m-30 drifted by {gap}");
+
+        // Away from the tail, appending during confirmation must keep following off.
+        app.scroll("id:list", px(-120.0)).unwrap();
+        app.wait(Duration::from_millis(120)).unwrap();
+        app.press("id:confirm-append").unwrap();
+        app.wait(Duration::from_millis(240)).unwrap();
+        app.press("id:check").unwrap();
+        assert!(
+            app.screen().matches("text:following=false").unwrap(),
+            "append away from tail unexpectedly resumed following: {:?}",
+            app.screen().texts()
+        );
+    }
+
+    #[test]
+    fn stale_end_event_with_unmounted_tail_keeps_button_visible() {
+        #[component]
+        fn UnmountedTailProbe() -> impl IntoElement {
+            let ids = signal(
+                (0..50)
+                    .map(|i| SharedString::from(format!("m-{i}")))
+                    .collect::<Vec<_>>(),
+            );
+            let status = signal(SharedString::from("ready"));
+            view()
+                .size_full()
+                .flex_col()
+                .child(
+                    view()
+                        .flex_row()
+                        .child(
+                            nsh_base::button()
+                                .test_id("jump-m5")
+                                .on_press(move || {
+                                    let s = scroller_of(Some(46.0)).unwrap();
+                                    s.scroll_to_message("m-5", MessageScrollerJump::default());
+                                })
+                                .child(text("JumpM5")),
+                        )
+                        .child(
+                            nsh_base::button()
+                                .test_id("stale-unmounted")
+                                .on_press(move || {
+                                    let s = scroller_of(Some(46.0)).unwrap();
+                                    assert!(
+                                        !s.places.borrow().rows.contains_key("m-49"),
+                                        "expected tail row m-49 to be unmounted"
+                                    );
+                                    // Simulate stale zero distance before the stale end report.
+                                    s.state.update(|st| {
+                                        st.distance = 0.0;
+                                        st.at_end = true;
+                                    });
+                                    let st = s.state.get_untracked();
+                                    s.on_scroll(&ScrollEvent {
+                                        size: Size::new(px(600.0), px(st.viewport_height as f32)),
+                                        content_size: Size::new(
+                                            px(600.0),
+                                            px(st.content_height as f32),
+                                        ),
+                                        offset: Point::new(
+                                            px(0.0),
+                                            px((st.content_height - st.viewport_height) as f32),
+                                        ),
+                                        ..Default::default()
+                                    });
+                                    let after = s.state.get_untracked();
+                                    status.set(
+                                        format!(
+                                            "at_end={} following={}",
+                                            after.at_end, after.following
+                                        )
+                                        .into(),
+                                    );
+                                })
+                                .child(text("StaleUnmounted")),
+                        )
+                        .child(text(move || status.get())),
+                )
+                .child(message_scroller_button().scroller(Some(46.0)))
+                .child(
+                    view().h(px(300.0)).w(px(600.0)).child(
+                        message_scroller()
+                            .instance(Some(46.0))
+                            .test_id("list")
+                            .keys(move || ids.get())
+                            .render_item(|r: &MessageScrollerRow| {
+                                view()
+                                    .h(px(80.0))
+                                    .child(text(format!("Row {}", r.key)))
+                                    .into_element()
+                            }),
+                    ),
+                )
+        }
+
+        let root = nsh_testing::windowed_root::<UnmountedTailProbe>()
+            .tokens(crate::theme::snapshot_tokens());
+        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(root)).unwrap();
+        app.wait_for("text:Row m-49").unwrap();
+        app.press("id:jump-m5").unwrap();
+        app.wait_for("text:Row m-5").unwrap();
+        app.wait(Duration::from_millis(180)).unwrap();
+        app.press("id:stale-unmounted").unwrap();
+        app.wait(Duration::from_millis(180)).unwrap();
+        assert!(
+            app.screen()
+                .matches("text:at_end=false following=false")
+                .unwrap(),
+            "stale end state was not cleared with unmounted tail: {:?}",
+            app.screen().texts()
+        );
+        app.wait_for("role:button[Scroll to end]").unwrap();
+    }
+
+    #[test]
+    fn repeated_stale_end_reports_without_position_reporting_stay_in_middle() {
+        #[component]
+        fn NoReportsStaleProbe() -> impl IntoElement {
+            let ids = signal(
+                (0..30)
+                    .map(|i| SharedString::from(format!("m-{i}")))
+                    .collect::<Vec<_>>(),
+            );
+            let status = signal(SharedString::from("ready"));
+            view()
+                .size_full()
+                .flex_col()
+                .child(
+                    view()
+                        .flex_row()
+                        .child(
+                            nsh_base::button()
+                                .test_id("jump-and-stale")
+                                .on_press(move || {
+                                    let s = scroller_of(Some(47.0)).unwrap();
+                                    let st = s.state.get_untracked();
+                                    s.scroll_to_message("m-12", MessageScrollerJump::default());
+                                    let end = ScrollEvent {
+                                        size: Size::new(px(600.0), px(st.viewport_height as f32)),
+                                        content_size: Size::new(
+                                            px(600.0),
+                                            px(st.content_height as f32),
+                                        ),
+                                        offset: Point::new(
+                                            px(0.0),
+                                            px((st.content_height - st.viewport_height) as f32),
+                                        ),
+                                        ..Default::default()
+                                    };
+                                    s.on_scroll(&end);
+                                    s.on_scroll(&ScrollEvent {
+                                        offset: Point::new(px(0.0), px(100.0)),
+                                        ..end
+                                    });
+                                    s.on_scroll(&end);
+                                    s.on_scroll(&end);
+                                })
+                                .child(text("JumpStale")),
+                        )
+                        .child(
+                            nsh_base::button()
+                                .test_id("check")
+                                .on_press(move || {
+                                    let s = scroller_of(Some(47.0)).unwrap();
+                                    status.set(
+                                        format!("following={}", s.holding_end.get_untracked())
+                                            .into(),
+                                    );
+                                })
+                                .child(text("Check")),
+                        )
+                        .child(text(move || status.get())),
+                )
+                .child(
+                    view().h(px(300.0)).w(px(600.0)).child(
+                        message_scroller()
+                            .instance(Some(47.0))
+                            .test_id("list")
+                            .keys(move || ids.get())
+                            .render_item(|r: &MessageScrollerRow| {
+                                view()
+                                    .h(px(80.0))
+                                    .child(text(format!("Row {}", r.key)))
+                                    .into_element()
+                            }),
+                    ),
+                )
+        }
+
+        let root = nsh_testing::windowed_root::<NoReportsStaleProbe>()
+            .tokens(crate::theme::snapshot_tokens());
+        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(root)).unwrap();
+        app.wait_for("text:Row m-29").unwrap();
+        app.press("id:jump-and-stale").unwrap();
+        app.wait_for("text:Row m-12").unwrap();
+        app.wait(Duration::from_millis(180)).unwrap();
+        app.press("id:check").unwrap();
+        assert!(
+            app.screen().matches("text:following=false").unwrap(),
+            "repeated stale end reports resumed following without position reporting: {:?}",
+            app.screen().texts()
+        );
     }
 }
