@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.44
+
+- Share native controls with shadcn-nsh 0.1.44 and preserve the default AgentUI exports.
+- Keep the reader’s place when messages arrive and restore the scroll-to-end button when the list mounts late.
+- Add navigation rail labels, improve code block performance and show a dash for mixed checkboxes.
+- Add Gallery search and correct the shared border in vertical button groups.
+- Support Option+Enter for newlines, Command+Shift+Enter for follow-up mode and Tab for queueing.
+
 ## 0.1.43
 
 - Added `A2uiSurface` (`agentui::components::a2ui_surface`) to render bounded,

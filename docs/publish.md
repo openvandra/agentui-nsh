@@ -1,4 +1,4 @@
-# Rust package 0.1.43
+# Rust package 0.1.44
 
 The repository root is the `agentui-nsh` [Rust nshm](https://nsh.dev/docs/nshm.md).
 Its `Cargo.toml` declares a library with the `nshm` keyword. The root
@@ -14,14 +14,14 @@ the root library source, so its archive would omit the implementation.
 The root `nsh.json` records the matching `name` and `version`, `nsh`
 compatibility (`=0.8.1`), and an empty TSX export map (`{}`).
 The native module supplies the runtime exports (`nsh-macros` `=0.8.1`).
-The release tag is `0.1.43`.
+The release tag is `0.1.44`.
 
 ## TSX applications
 
 From GitHub:
 
 ```sh
-nsh add github:openvandra/agentui-nsh --tag 0.1.43
+nsh add github:openvandra/agentui-nsh --tag 0.1.44
 ```
 
 Or from a sibling checkout:
@@ -45,7 +45,7 @@ Depend directly on the root package in `Cargo.toml`:
 
 ```toml
 [dependencies]
-agentui = { package = "agentui-nsh", git = "https://github.com/openvandra/agentui-nsh", tag = "0.1.43" }
+agentui = { package = "agentui-nsh", git = "https://github.com/openvandra/agentui-nsh", tag = "0.1.44" }
 ```
 
 Or with a local checkout:

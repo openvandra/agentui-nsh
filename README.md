@@ -6,7 +6,7 @@ source of truth; this repository follows it one way.
 
 ## Status
 
-- **Release:** `0.1.43` (all 142 upstream `agentui` components plus native
+- **Release:** `0.1.44` (all 142 upstream `agentui` components plus native
   `A2uiSurface` and `ActivityDivider` extensions implemented in Rust; see
   [parity.json](parity.json), [docs/a2ui.md](docs/a2ui.md), and
   [CHANGELOG.md](CHANGELOG.md)).
@@ -34,7 +34,7 @@ source of truth; this repository follows it one way.
 **TSX apps:**
 
 ```sh
-nsh add github:openvandra/agentui-nsh --tag 0.1.43
+nsh add github:openvandra/agentui-nsh --tag 0.1.44
 ```
 
 Copy `theme.json` from this repository into your app and set
@@ -48,7 +48,7 @@ import { Button, Markdown } from "agentui/native";
 
 ```toml
 [dependencies]
-agentui = { package = "agentui-nsh", git = "https://github.com/openvandra/agentui-nsh", tag = "0.1.43" }
+agentui = { package = "agentui-nsh", git = "https://github.com/openvandra/agentui-nsh", tag = "0.1.44" }
 ```
 
 This exposes `agentui::ui`, `agentui::components`, `agentui::theme`, and
