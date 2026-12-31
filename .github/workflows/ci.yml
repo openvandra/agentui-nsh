@@ -133,7 +133,7 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - *checkout
-      - uses: ShintoKosei/apple-cross-action/actions/setup@v2
+      - uses: ShintoKosei/apple-cross-action/actions/setup@24a6ee598d5a43208f02617834f648f48e046ad
         with:
           accept-apple-sdk-license: "true"
           install-codesign-shim: "false"
