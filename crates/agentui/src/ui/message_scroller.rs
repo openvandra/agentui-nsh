@@ -334,6 +334,11 @@ impl ScrollerLink {
             .is_some_and(|s| s.state.with(|st| st.at_start))
     }
 
+    /// The scroller's current state (tracked).
+    pub(crate) fn state(&self) -> Option<MessageScrollerState> {
+        self.0.upgrade().map(|s| s.state.get())
+    }
+
     /// Calls `changed` whenever the scroller `instance` names is made,
     /// replaced under it or dropped, while the caller holds `changed`.
     pub(crate) fn watch(instance: f64, changed: &Rc<dyn Fn()>) {
@@ -1982,6 +1987,22 @@ pub fn MessageScrollerButton(
     use crate::ui::icon::{IconName, glyph_stroked};
     use crate::ui::text::{TextSize, TextTone, TextWeight, text as ui_text};
 
+    let around = ScrollerLink::of(None);
+    let link = signal(None::<ScrollerLink>);
+    effect(move || match props.scroller.get() {
+        None => link.set(around.clone()),
+        Some(instance) => {
+            link.set(ScrollerLink::of(Some(instance)));
+            let changed: Rc<dyn Fn()> = Rc::new(move || {
+                let next = ScrollerLink::of(Some(instance));
+                if link.with_untracked(|l| *l != next) {
+                    link.set(next);
+                }
+            });
+            ScrollerLink::watch(instance, &changed);
+            cleanup(move || drop(changed));
+        }
+    });
     let start = move || props.direction.get() == MessageScrollerDirection::Start;
     let visible = computed(move || {
         if let Some(v) = props.visible.get() {
@@ -1990,7 +2011,7 @@ pub fn MessageScrollerButton(
         let state = props
             .state
             .get()
-            .or_else(|| scroller_of(props.scroller.get()).map(|s| s.state.get()));
+            .or_else(|| link.with(|l| l.as_ref().and_then(ScrollerLink::state)));
         match state {
             Some(st) => {
                 if start() {
@@ -2026,7 +2047,7 @@ pub fn MessageScrollerButton(
             if untracked(crate::scroll::typing) {
                 return dismiss_keyboard();
             }
-            if let Some(s) = scroller_of(props.scroller.get_untracked()) {
+            if let Some(s) = link.get_untracked().and_then(|l| l.0.upgrade()) {
                 if start() {
                     s.scroll_to_start();
                 } else {
@@ -3268,5 +3289,62 @@ mod tests {
             values,
             "bounce=true near=false slow=false layout=true settling=true stale=false single=false short=true"
         );
+    }
+
+    #[test]
+    fn button_mounted_before_scroller_tracks_late_instance() {
+        #[component]
+        fn LateScrollerProbe() -> impl IntoElement {
+            let mounted = signal(false);
+            view()
+                .size_full()
+                .flex_col()
+                .child(
+                    nsh_base::button()
+                        .test_id("mount")
+                        .on_press(move || mounted.set(true))
+                        .child(text("Mount")),
+                )
+                .child(
+                    message_scroller_button()
+                        .scroller(Some(44.0))
+                        .test_id("late-btn"),
+                )
+                .child(when(
+                    move || mounted.get(),
+                    move || {
+                        view().flex_1().min_h_0().child(
+                            message_scroller()
+                                .instance(Some(44.0))
+                                .test_id("late-list")
+                                .keys(keys(&[
+                                    "m-0", "m-1", "m-2", "m-3", "m-4", "m-5", "m-6", "m-7", "m-8",
+                                    "m-9",
+                                ]))
+                                .render_item(|r: &MessageScrollerRow| {
+                                    view()
+                                        .h(px(120.0))
+                                        .child(text(r.key.clone()))
+                                        .into_element()
+                                }),
+                        )
+                    },
+                ))
+        }
+
+        let root = nsh_testing::windowed_root::<LateScrollerProbe>()
+            .tokens(crate::theme::snapshot_tokens());
+        let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(root)).unwrap();
+        app.wait_for("id:mount").unwrap();
+        assert!(!app.screen().matches("role:button[Scroll to end]").unwrap());
+        app.press("id:mount").unwrap();
+        app.wait_for("id:late-list").unwrap();
+        app.scroll("id:late-list", px(-400.0)).unwrap();
+        app.wait_for("role:button[Scroll to end]").unwrap();
+        app.press("role:button[Scroll to end]").unwrap();
+        app.wait_until("button hides", Duration::from_secs(2), |s| {
+            !s.matches("role:button[Scroll to end]").unwrap()
+        })
+        .unwrap();
     }
 }
