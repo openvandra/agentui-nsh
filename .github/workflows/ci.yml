@@ -127,10 +127,9 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - *checkout
-      - uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+      - uses: ShintoKosei/apple-cross-action/actions/setup@24a6ee598d5a43208f02617834f648f48e046ad2
         with:
           accept-apple-sdk-license: "true"
-          install-rcodesign: "false"
           install-codesign-shim: "false"
       - name: Build Darwin ARM64 library and test executables
         run: |
