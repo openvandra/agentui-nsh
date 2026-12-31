@@ -102,6 +102,6 @@ phoneTest("Rail PhoneLabels keeps names below icons in the sheet and closes on n
   expect(app.layout("role:link[Files] >> text:Files")!.width).toBeGreaterThan(1);
   expect(app.count("role:image[Acme]")).toBe(0);
   await app.press("role:link[Files]");
-  expect(app.count("role:dialog")).toBe(0);
+  await app.waitFor("role:dialog", { state: "gone" });
   expect(app.count("role:header[Files]")).toBe(1);
 });
