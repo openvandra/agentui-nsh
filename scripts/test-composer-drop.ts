@@ -29,7 +29,7 @@ try {
   try {
     const result = spawnSync(
       fileURLToPath(new URL("./native.sh", import.meta.url)),
-      ["nsh", "test", "--target", "macos", test, ...process.argv.slice(2)],
+      ["nsh", "test", "--target", process.env.NSH_TEST_TARGET ?? "macos", test, ...process.argv.slice(2)],
       { cwd: gallery, stdio: "inherit" },
     );
     if (result.error) throw result.error;

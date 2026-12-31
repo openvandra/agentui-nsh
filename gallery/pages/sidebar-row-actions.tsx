@@ -1,14 +1,15 @@
 // Isolates conversation row actions: the status rests at the edge until pointer or keyboard arrives.
-import { View } from "nsh";
+import { View, type ViewRef } from "nsh";
 import { AgentAppConversationRow } from "agentui-nsh";
 import { DropdownMenuItem, Button, SidebarProvider } from "agentui-nsh/ui";
 import type { Page } from "../page";
 const classes = { root: "p-4 gap-4", row: "w-72" };
 export function SidebarRowActionsStory() {
+  let outside: ViewRef | undefined;
   return (
     <SidebarProvider>
       <View class={classes.root}>
-        <Button ref={(ref) => ref.focus()}>Outside</Button>
+        <Button ref={(ref) => { outside = ref; ref.focus(); }} onPress={() => outside?.focus()}>Outside</Button>
         <View class={classes.row} testID="action-row">
           <AgentAppConversationRow
             conversation={{ id: "run", title: "Review app", status: "running" }}

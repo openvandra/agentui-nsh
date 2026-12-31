@@ -80,7 +80,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev clang libasound2-dev libxkbcommon-dev
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev clang libasound2-dev libxkbcommon-dev dbus-x11 xvfb xauth libgl1-mesa-dri
       - name: Install Native Shell
         run: bash scripts/ci-nsh-install.sh
       - id: rust
@@ -94,6 +94,12 @@ jobs:
             ~/.cargo/git/db
             target
           key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'gallery/nsh.json', 'scripts/ci-nsh-install.sh') }}
+      - name: Native GTK interaction tests
+        env:
+          NSH_NATIVE_LOCK: ${{ runner.temp }}/nsh-native.lock
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: dbus-run-session -- xvfb-run -a bash scripts/ci-linux-native.sh
       - name: Rust checks
         env:
           AGENTUI_FRAME_BUDGET_MS: 64
@@ -127,7 +133,7 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - *checkout
-      - uses: ShintoKosei/apple-cross-action/actions/setup@24a6ee598d5a43208f02617834f648f48e046ad2
+      - uses: ShintoKosei/apple-cross-action/actions/setup@v2
         with:
           accept-apple-sdk-license: "true"
           install-codesign-shim: "false"

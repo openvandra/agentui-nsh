@@ -10,7 +10,7 @@ copyFileSync(source, target, 1);
 try {
   const result = spawnSync(
     fileURLToPath(new URL("./native.sh", import.meta.url)),
-    ["nsh", "test", "--target", "macos", "tests/selection-native.test.tsx", ...process.argv.slice(2)],
+    ["nsh", "test", "--target", process.env.NSH_TEST_TARGET ?? "macos", "tests/selection-native.test.tsx", ...process.argv.slice(2)],
     {
       cwd: gallery,
       stdio: "inherit",
