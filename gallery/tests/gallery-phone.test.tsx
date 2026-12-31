@@ -15,3 +15,18 @@ test("phone gallery lists pages, opens one full width and returns", async () => 
   await app.press("id:gallery:back");
   expect(app.count("id:page:badge")).toBe(1);
 });
+
+test("phone gallery keeps the search when returning from a component", async () => {
+  const app = await openPhone("../App.tsx", { width: 390, height: 844 });
+  if (!app) return;
+  await app.type("id:gallery:search", "alert dialog");
+  await app.press("id:page:alert-dialog");
+  expect(app.texts()).toContain("Open alert dialog");
+  expect(app.count("id:gallery:search")).toBe(0);
+  await app.press("id:gallery:back");
+  expect(app.value("id:gallery:search")).toBe("alert dialog");
+  expect(app.count("id:page:alert-dialog")).toBe(1);
+  expect(app.count("id:page:alert")).toBe(0);
+  await app.press("role:button[Clear search]");
+  expect(app.count("id:page:alert")).toBe(1);
+});

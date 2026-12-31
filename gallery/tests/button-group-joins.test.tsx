@@ -63,3 +63,14 @@ test("vertical joined buttons meet edge to edge and follow keyboard order", asyn
   await app.keyboard.press("enter");
   expect(app.texts()).toContain("Action: Zoom out");
 });
+
+test("the gallery's vertical outline buttons share one border in both themes", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 800 });
+  await app.press("id:page:button-group");
+  for (const scheme of ["light", "dark"] as const) {
+    await app.setColorScheme(scheme);
+    const first = app.layout("role:button[First]")!;
+    const last = app.layout("role:button[Last]")!;
+    expect(last.y).toBe(first.y + first.height);
+  }
+});
