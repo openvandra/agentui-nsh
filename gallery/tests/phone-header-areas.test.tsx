@@ -23,7 +23,7 @@ phoneTest("PhoneHeaderAndAreas centers the title above its project and closes af
   const box = app.layout(areas)!;
   expect(844 - box.y - box.height).toBeLessThan(16);
   await app.press(`${areas} >> role:button[Files]`);
-  expect(app.count("role:dialog")).toBe(0);
+  await app.waitUntil(() => app.count("role:dialog") === 0);
   expect(app.count("role:header[Files]")).toBe(1);
 });
 phoneTest("Folded opens a bottom pane from a narrow phone header and Escape closes it", async () => {

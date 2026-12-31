@@ -21,6 +21,17 @@ test("line tabs on a rule fill 384 points while labels remain at the leading ins
   expect(app.accessibility("id:rule-Tools")?.selected).toBe(true);
   expect(app.texts()).toContain("Rule Tools panel");
 });
+test("default tabs leave room for long disabled labels inside the list", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 800 });
+  await app.press("id:page:tabs");
+  const group = "role:tablist[default sections]",
+    list = app.layout(group)!,
+    last = app.layout(`${group} >> role:tab[Unavailable]`)!,
+    label = app.layout(`${group} >> text:Unavailable`)!;
+  expect(last.width).toBeGreaterThan(app.layout(`${group} >> role:tab[Files]`)!.width);
+  expect(list.x + list.width - last.x - last.width).toBe(4);
+  expect(last.x + last.width - label.x - label.width).toBeGreaterThanOrEqual(8);
+});
 test("tabs with icons retain text names and reserve space before their labels", async () => {
   const app = await open("fixtures/tabs-variants.tsx", { platform: "macos" });
   for (const [id, label] of [
@@ -30,12 +41,9 @@ test("tabs with icons retain text names and reserve space before their labels", 
     expect(app.accessibility(`id:${id}`)?.name).toBe(label);
     const tab = app.layout(`id:${id}`)!,
       text = app.layout(`text:${label}`)!;
-    // The Rust tab reads a leading icon child as agentui's `data-icon="inline-start"` (its
-    // `has-data-[icon=inline-start]:pl-1`): nsh shows a component no child's attributes, so its
-    // label starts 4 points sooner than agentui's for an icon without the attribute. agentui's
-    // tabs share the list's width (`flex-1`) and center their content: the shorter label sits
-    // further in.
+    // Leave room for the leading icon and the trailing inset even on the longer label.
     expect(text.x - tab.x).toBeGreaterThanOrEqual(29);
+    expect(tab.x + tab.width - text.x - text.width).toBeGreaterThanOrEqual(8);
     expect(tab.height).toBe(24);
   }
   await app.press("id:code");

@@ -7,12 +7,22 @@ test("Type preserves CJK prose metrics and smaller inline code", async () => {
   await app.press("role:button[type]");
   await app.waitFor("text:デプロイが遅くなった理由");
   expect(app.spanStyle("text:デプロイが遅くなった理由").fontSize).toBe(18);
-  const body = app.spanStyle("text:" + app.texts().find((t) => t.startsWith("キャッシュは")));
+  // Padding adds native layout spacers around code. Check the plain text
+  // independently and read each run's style within the same paragraph.
+  expect(app.texts()).toContain("キャッシュは deploy id ごとに計算されます。contentHash に変えてから速くなりました。");
+  const body = app.spanStyle("id:prose >> text:キャッシュは");
   expect(body.fontSize).toBe(16);
   expect(body.lineHeight).toBe(28);
-  expect(
-    app.spanStyle("text:" + app.texts().find((t) => t.startsWith("キャッシュは")) + " >> text:contentHash").fontSize,
-  ).toBe(13);
+  expect(app.spanStyle("id:prose >> text:contentHash").fontSize).toBe(13);
+});
+test("a right-to-left quote has a single rule and inset on its leading side", async () => {
+  using app = await start();
+  await app.press("role:button[rtl]");
+  await app.waitFor("text:A quote");
+  const paragraph = app.layout("text:A paragraph first.")!;
+  const quote = app.layout("text:A quote")!;
+  expect(quote.x).toBe(paragraph.x);
+  expect(quote.width).toBe(paragraph.width - 20);
 });
 test("Spacing preserves heading list quote table and rule gaps", async () => {
   using app = await start();
@@ -21,6 +31,8 @@ test("Spacing preserves heading list quote table and rule gaps", async () => {
   expect(box("Title").y).toBe(app.layout("id:prose")!.y);
   expect(gap("Title", "A paragraph first.")).toBe(8);
   expect(gap("A paragraph first.", "Section")).toBe(24);
+  // Streamdown's 4pt quote rule and the 16pt leading inset.
+  expect(box("A quote").x - box("A paragraph first.").x).toBe(20);
   expect(gap("Section", "Sub section")).toBe(24);
   expect(gap("Sub section", "Text under it.")).toBe(8);
   expect(gap("Text under it.", "one")).toBe(12);

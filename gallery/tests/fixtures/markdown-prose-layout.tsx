@@ -2,7 +2,7 @@
 import { mount, View, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { Markdown } from "agentui-nsh";
-import { Button } from "agentui-nsh/ui";
+import { Button, DirectionProvider } from "agentui-nsh/ui";
 const stream = [
   "Compare them.\n\n| Tier | Pick |\n| --",
   "Compare them.\n\n| Tier | Pick |\n| -- | -- |\n| Basic | Start |\n| Dedicated",
@@ -12,6 +12,7 @@ const samples = {
   compact:
     "- First compact item\n- A wrapped compact item with several ordinary words to reach a second line in the reading column\n  - Nested compact item\n- Last compact item",
   stream: "",
+  rtl: "A paragraph first.\n\n> A quote",
   type: "## デプロイが遅くなった理由\n\nキャッシュは deploy id ごとに計算されます。`contentHash` に変えてから速くなりました。",
   spacing:
     "# Title\n\nA paragraph first.\n\n## Section\n\n### Sub section\n\nText under it.\n\n- one\n- two\n\n> A quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n#### Small heading\nRight after it.",
@@ -45,13 +46,15 @@ mount(() => {
           <Button onPress={() => step.set(Math.min(2, step() + 1))}>Next chunk</Button>
         </If>
         <View testID="lane" class={laneClass}>
-          <Markdown
-            proseSize={selected() === "compact" ? "2sm" : "base"}
-            testID="prose"
-            mode={selected() === "stream" ? "streaming" : "static"}
-          >
-            {selected() === "stream" ? stream[step()] : samples[selected()]}
-          </Markdown>
+          <DirectionProvider direction={selected() === "rtl" ? "rtl" : "ltr"}>
+            <Markdown
+              proseSize={selected() === "compact" ? "2sm" : "base"}
+              testID="prose"
+              mode={selected() === "stream" ? "streaming" : "static"}
+            >
+              {selected() === "stream" ? stream[step()] : samples[selected()]}
+            </Markdown>
+          </DirectionProvider>
         </View>
       </View>
     </Window>

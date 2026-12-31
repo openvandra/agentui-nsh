@@ -589,6 +589,7 @@
       "gallery/tests/phone-header-areas.test.tsx",
       "gallery/tests/phone-pane.test.tsx",
       "gallery/tests/phone-sidebar-actions.test.tsx",
+      "gallery/tests/rail-labels.test.tsx",
       "gallery/tests/rail-menu-stories.test.tsx",
       "gallery/tests/rail-phone.test.tsx",
       "gallery/tests/rail-stories.test.tsx",
@@ -646,7 +647,8 @@
       "agentui's part names as test ids (`agent-app-dock`, `agent-app-start`, `agent-app-panel`, `agent-app-titlebar` ...; the TSX library's `app-dock`, `app-start` ...) and labels (a panel's Expand, Collapse, Close; the TSX library's Expand panel, Restore panel, Close panel).",
       "agentui's skip link (`labels.skip`, an nsh-base Link opened by the app) is the first stop and focuses the main area, which is a named group: nsh-core 0.8.1's AccessibilityRole has no main role (props.rs:33).",
       "Book and tabletop layouts follow nsh's `reserved_regions()` (a Division hinge), checked headless with region fixtures only; the phone's top safe area and bottom inset (`pb-safe-or-2`) and the keyboard's height are AgentApp's.",
-      "Rust apps use AgentAppWindow with a hidden system titlebar. JS apps declare Window from nsh/desktop with titleBar={{ style: 'hidden' }} around AgentApp so mount recognizes the window."
+      "Rust apps use AgentAppWindow with a hidden system titlebar. JS apps declare Window from nsh/desktop with titleBar={{ style: 'hidden' }} around AgentApp so mount recognizes the window.",
+      "The railLabels option follows openvandra/agentui v0.2.1. The column width participates in sidebar folding, panel fit and titlebar placement. Phones and railPlacement=\"sidebar\" use the menu. Book layouts retain the narrow column."
     ]
   }
 }

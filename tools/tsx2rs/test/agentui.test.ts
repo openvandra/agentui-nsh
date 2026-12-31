@@ -85,13 +85,57 @@ describe("agentui's ContextMenu parts (api.json `held: \"menu\"`, `context`)", {
   });
 });
 
+describe("agentui control rendering", { skip: skipTs || (!agentuiRoot && "no agentui checkout") }, () => {
+  const controls = ["select", "native-select", "input", "textarea", "checkbox", "alert", "drawer", "sidebar", "card", "button"];
+  const rust = new Map<string, string>();
+  before(async () => {
+    const { emitFile } = await import("../src/core/rust/emit.ts");
+    const { agentuiTarget } = await import("../src/packs/agentui/target.ts");
+    const files = controls.map((name) => `src/components/ui/${name}.tsx`);
+    const project = createProject(reactConfig(agentuiRoot), files.map((file) => join(agentuiRoot!, file)));
+    const packs = [agentuiPack(), shadcnPack({ tokens: agentuiTokens(), utilities: agentuiUtilities(), variants: agentuiVariants() })];
+    for (const [i, file] of files.entries()) {
+      const source = project.files.find((x) => project.rel(x.fileName) === file)!;
+      rust.set(controls[i], emitFile(analyzeFile(project, source, { packs }), agentuiTarget("test")).rust);
+    }
+  });
+  test("the native menu uses the themed Select list with its own trigger placement", () => {
+    assert.match(rust.get("native-select")!, /super::select::select_menu\(/);
+    assert.doesNotMatch(rust.get("native-select")!, /\.cover\(/);
+    assert.match(rust.get("select")!, /bg-popover.*text-popover-foreground/);
+    assert.match(rust.get("select")!, /\.align\(Align::Center\)/);
+  });
+  test("field values, alert outlines and drawer edges use their theme tokens", () => {
+    for (const field of ["input", "textarea"]) assert.match(rust.get(field)!, /\.text_color\(color::foreground\(\)\)/);
+    assert.match(rust.get("alert")!, /\.border_color\(color::border\(\)\)/);
+    for (const edge of ["t", "b", "l", "r"]) assert.match(rust.get("drawer")!, new RegExp(`border-border[^"]*border-${edge}\\b`));
+  });
+  test("a mixed checkbox has a visible indicator on the unfilled surface", () => {
+    const checkbox = rust.get("checkbox")!;
+    assert.match(checkbox, /props\.indeterminate\.get\(\)\s*\|\|\s*props\.checked\.get\(\)/);
+    assert.match(checkbox, /if props\.indeterminate\.get\(\)\s*\{\s*IconTone::Default/);
+  });
+  test("the provider clips the translated offcanvas panel at the story boundary", () => {
+    const provider = rust.get("sidebar")!.split("pub fn SidebarProvider(")[1].split("pub fn Sidebar(")[0];
+    assert.match(provider, /\.overflow_hidden\(\)/);
+  });
+  test("buttons take their intrinsic width inside a card without shrinking block content", () => {
+    const content = rust.get("card")!.split("pub fn CardContent(")[1].split("pub fn CardFooter(")[0];
+    assert.doesNotMatch(content, /\.items_start\(\)/);
+    assert.match(rust.get("button")!, /if in_card_content\s*\{\s*s\.self_start\(\)/);
+  });
+});
+
 describe("another module's held parts wrapped (agentui's Menubar on DropdownMenu's)", { skip: skipTs || (!agentuiRoot && "no agentui checkout") }, () => {
   test("its Trigger the button it renders, its Content the held menu, its classes the popup's", async () => {
     const { readFileSync } = await import("node:fs");
     const { repoRoot } = await import("../src/packs/agentui/project.ts");
     const text = readFileSync(join(repoRoot, "crates", "agentui", "src", "ui", "menubar.rs"), "utf8");
     // A generated module: compiled by the crate's build (cargo test), read here for its shape.
-    assert.ok(text.includes("pub fn MenubarTrigger(") && /nsh_base::button\(\)[\s\S]*?\.expanded\(\|s\| s\.bg\(color::muted\(\)\)\)/.test(text));
+    const trigger = text.split("pub fn MenubarTrigger(")[1].split("\n}")[0];
+    assert.match(trigger, /crate::press::button\(\)[\s\S]*?\.expanded\(\|s\| s\.bg\(color::muted\(\)\)\)/);
+    const press = readFileSync(join(repoRoot, "crates", "agentui", "src", "press.rs"), "utf8");
+    assert.match(press, /fn button\(\) -> nsh_base::ButtonElement \{\s*control\(nsh_base::button\(\)\)/);
     assert.ok(text.includes("super::dropdown_menu::dropdown_menu()"));
     assert.ok(text.includes('"min-w-36 rounded-lg bg-popover p-1 text-popover-foreground shadow-md {}"'));
     // `data-variant={variant}` over DropdownMenuItem's own `variant`: passed on.

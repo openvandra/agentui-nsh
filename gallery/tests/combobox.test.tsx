@@ -24,6 +24,19 @@ test("combobox empty search dismisses on Escape and disabled input refuses edits
   expect(app.count("text:No results found")).toBe(0);
 });
 
+test("combobox reserves a trailing check column across the full menu width", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 800 });
+  await app.press("id:page:combobox");
+  await app.type("id:combo-input", "ac");
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  await app.keyboard.press("down");
+  const row = app.layout("role:option[acme]")!,
+    title = app.layout("role:option[acme] >> text:acme")!;
+  expect(title.x - row.x).toBe(8);
+  expect(row.x + row.width - title.x - title.width).toBe(32);
+});
+
 test("combobox Return chooses the first filtered result", async () => {
   const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 800 });
   await app.press("id:page:combobox");

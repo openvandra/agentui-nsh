@@ -490,10 +490,11 @@ fn classes(size: MarkdownProseSize) -> TextViewClasses {
         heading5: s(heading_size(5, size)),
         heading6: s(heading_size(6, size)),
         code: s(
-            "font-mono bg-muted/60 rounded-(--radius-xs) text-(length:--text-2sm) leading-(--leading-2sm)",
+            "font-mono bg-muted/60 rounded-(--radius-xs) px-1 py-px text-(length:--text-2sm) leading-(--leading-2sm)",
         ),
         link: s("text-foreground underline"),
-        blockquote: s("border-border text-muted-foreground"),
+        // Clear TextView's physical left rule before adding the logical one.
+        blockquote: s("border-l-0 border-s-4 border-border ps-4 text-muted-foreground"),
         table: s("border-0 tabular-nums"),
         table_grid: s("border-0"),
         table_head: s("bg-transparent"),

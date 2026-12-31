@@ -189,15 +189,19 @@
       "CodeBlock"
     ],
     "evidence": [
+      "gallery/tests/code-auto.test.tsx",
       "gallery/tests/code-block-variants.test.tsx",
+      "gallery/tests/code-chunks.test.tsx",
       "gallery/tests/code-fold-frame.test.tsx",
       "gallery/tests/code-line-variants.test.tsx",
       "gallery/tests/code-numbers.test.tsx",
       "gallery/tests/code-reading.test.tsx",
+      "gallery/tests/code-reveal-inset.test.tsx",
       "gallery/tests/code-scrolled.test.tsx",
       "gallery/tests/code-touch.test.tsx",
       "gallery/tests/shell-running-screen.test.tsx",
-      "crates/agentui/tests/code_block.rs"
+      "crates/agentui/tests/code_block.rs",
+      "crates/agentui/tests/frame_budget.rs"
     ],
     "differences": [
       "agentui's composition (CodeBlock, header, title, actions, content, lines, rest, footer); the TSX face maps the TSX library's single component onto it.",
@@ -206,7 +210,8 @@
       "agentui's padding: 8pt over the code under a header, 12pt otherwise and under it (the TSX library had 8 and 8): a folded block of 12 lines is 260pt, a one-line block without a header 46pt; the tests read agentui's.",
       "The folded box is `<id>:content` (agentui's pre), its code `<id>:code`; numbered text's numbers `<id>:numbers`, the code beside them `<id>:code`.",
       "The language prop selects Rust syntax highlighting. Custom renderLine content supplies its own spans.",
-      "`labels.lines` is a function TSX cannot give Rust: the face gives the count as text (`countLabel`)."
+      "`labels.lines` is a function TSX cannot give Rust: the face gives the count as text (`countLabel`).",
+      "The chunked renderer indexes long sources once. Wrapped numbered rows use plain text until search or highlighting needs spans. Only the reveal target measures its scroll offset."
     ]
   }
 }

@@ -21,6 +21,8 @@ nsh-macros = "=0.8.1"
 nsh-i18n = "=0.8.1"
 # agentui's regular expressions (crate::js::Pattern): already in nsh's tree.
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+# Fast newline counts for the code gutter, already in nsh's dependency tree.
+memchr = "2"
 # NFKC for the folder picker's matching (agentui's `normalize("NFKC")`):
 # already in nsh's tree.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }

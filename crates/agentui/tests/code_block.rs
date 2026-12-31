@@ -279,6 +279,52 @@ fn code_chunks_and_extended_code_block_props_work_in_rust() {
 }
 
 #[component]
+fn WrappedSearch() -> impl IntoElement {
+    let searching = signal(false);
+    view()
+        .w(px(360.0))
+        .child(
+            ui::button()
+                .on_press(move || searching.set(!searching.get_untracked()))
+                .child("Toggle search"),
+        )
+        .child(
+            scroll().h(px(160.0)).child(
+                ui::code_chunks()
+                    .test_id("wrapped")
+                    .value(SharedString::from(source(150)))
+                    .wrap(true)
+                    .line_numbers(true)
+                    .search_terms(move || {
+                        if searching.get() {
+                            vec![SharedString::from("line_2")]
+                        } else {
+                            Vec::new()
+                        }
+                    }),
+            ),
+        )
+}
+
+#[test]
+fn wrapped_rows_switch_between_plain_text_and_search_spans() {
+    let mut app = start::<WrappedSearch>();
+    app.wait_for("id:wrapped:row-1").unwrap();
+    let highlighted = |app: &Headless| {
+        app.screen()
+            .span_style("id:wrapped:row-1 >> text:line_2")
+            .unwrap()
+            .background
+            .is_some()
+    };
+    assert!(!highlighted(&app));
+    app.press("text:Toggle search").unwrap();
+    assert!(highlighted(&app));
+    app.press("text:Toggle search").unwrap();
+    assert!(!highlighted(&app));
+}
+
+#[component]
 fn HorizontalFadesDemo() -> impl IntoElement {
     let wide = (1..=30)
         .map(|i| format!("[{i}] {}", "compiled ".repeat(25)))

@@ -473,11 +473,15 @@ impl Scroller {
         if self.reports.get_untracked() {
             self.measure(None);
         }
+        self.verify_end();
+    }
+
+    // The last scroll report may predate a jump or an append during a
+    // drag. Only the actual tail, including its footer, can resume follow.
+    fn verify_end(self: &Rc<Self>) {
         if !self.auto_scroll.get_untracked() || self.spacer.get_untracked() > 0.0 {
             return;
         }
-        // The last scroll event can predate an append while held. Only a
-        // visible tail, including the footer, can resume following on lift.
         let Some(id) = self.keys.with_untracked(|keys| keys.last().cloned()) else {
             return;
         };
@@ -1094,26 +1098,40 @@ impl Scroller {
         }
         let distance = e.content_size.height.0 - e.size.height.0 - e.offset.y.0;
         let y = e.offset.y.0 as f64;
-        let (moved, up, same_size) = self.state.with_untracked(|s| {
+        let (moved, up, same_size, first) = self.state.with_untracked(|s| {
             (
                 y != s.scroll_offset,
                 y < s.scroll_offset,
                 (s.content_height - e.content_size.height.0 as f64).abs() <= 0.5
                     && (s.viewport_height - e.size.height.0 as f64).abs() <= 0.5,
+                s.content_height == 0.0,
             )
         });
-        let (dragging, pending) = {
+        let (dragging, pending, verify_jump) = {
             let mut p = self.places.borrow_mut();
-            if moved && !p.pending_jump {
+            // The initial bottom report or a repeat of it can arrive after
+            // a jump. Keep the destination until the list confirms the edge.
+            let verify_jump = (first || (!moved && same_size))
+                && !p.dragging
+                && !p.pending_jump
+                && p.reading_anchor.is_some()
+                && distance <= 0.5
+                && e.content_size.height.0 > e.size.height.0 + 0.5;
+            if moved && !p.pending_jump && !verify_jump {
                 // A fresh measurement may not arrive before the keys change.
                 p.reading_anchor = None;
             }
-            (p.dragging, p.pending_jump)
+            (p.dragging, p.pending_jump, verify_jump)
         };
         // A jump can report just once or not at all. Decide from the actual
         // edge, including clamping and bounce, never from the 24pt button zone.
         let short = e.content_size.height.0 <= e.size.height.0 + 0.5;
-        if !dragging && !pending && e.size.height.0 > 0.0 && (short || distance <= 0.5) {
+        if !dragging
+            && !pending
+            && !verify_jump
+            && e.size.height.0 > 0.0
+            && (short || distance <= 0.5)
+        {
             self.places.borrow_mut().check_up = false;
             if self.auto_scroll.get_untracked()
                 && !self.holding_end.get_untracked()
@@ -1148,6 +1166,9 @@ impl Scroller {
             s.at_end = distance <= AT_END || holding;
             s.at_start = e.offset.y.0 <= 1.0;
         });
+        if verify_jump {
+            self.verify_end();
+        }
         if self.reports.get_untracked() {
             self.measure(None);
         }
@@ -2809,6 +2830,22 @@ mod tests {
             s.reader_input(true);
             report.set(format!("first held {}", s.holding_end.get_untracked()).into());
         };
+        let early_jump = move || {
+            let s = scroller_of(Some(43.0)).unwrap();
+            s.state.update(|st| st.content_height = 0.0);
+            assert!(s.scroll_to_message("m-12", Default::default()));
+            let bottom = ScrollEvent {
+                size: Size::new(px(600.0), px(300.0)),
+                content_size: Size::new(px(600.0), px(1200.0)),
+                offset: Point::new(px(0.0), px(900.0)),
+                ..Default::default()
+            };
+            s.on_scroll(&bottom);
+            s.on_scroll(&bottom);
+            let held = s.holding_end.get_untracked();
+            let reading = s.places.borrow().reading_anchor.clone().unwrap();
+            report.set(format!("early jump {} held {held}", reading.id).into());
+        };
         let inertia = move |stop: bool| {
             let s = scroller_of(Some(43.0)).unwrap();
             let move_to = |y| {
@@ -2899,6 +2936,12 @@ mod tests {
             )
             .child(
                 nsh_base::button()
+                    .test_id("early-jump")
+                    .on_press(early_jump)
+                    .child(text("Early jump")),
+            )
+            .child(
+                nsh_base::button()
                     .test_id("inertia")
                     .on_press(move || inertia(false))
                     .child(text("Inertia")),
@@ -2944,6 +2987,11 @@ mod tests {
     #[test]
     fn reading_up_before_the_first_scroll_report_releases_the_end() {
         check_input("first", "first held false");
+    }
+
+    #[test]
+    fn an_initial_bottom_report_cannot_override_an_earlier_jump() {
+        check_input("early-jump", "early jump m-12 held false");
     }
 
     #[test]

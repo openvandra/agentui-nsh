@@ -22,6 +22,20 @@ for (const [size, inset] of [
     expect(app.texts()).toContain(`Result: ${size}`);
   });
 }
+test("card content sizes an inline button to its label but respects a full-width button", async () => {
+  const app = await open("fixtures/card-stories.tsx", { platform: "macos" });
+  const button = app.layout("id:settings")!;
+  const label = app.layout("id:settings >> text:Settings")!;
+  const full = app.layout("id:full-settings")!;
+  expect(button.x).toBe(app.layout("text:Card with action")!.x);
+  expect(button.width - label.width).toBeGreaterThanOrEqual(24);
+  expect(button.width - label.width).toBeLessThanOrEqual(28);
+  expect(full.x).toBe(button.x);
+  expect(full.width).toBe(384 - 2 * 16);
+  expect(app.layout("id:card-block")!.width).toBe(full.width);
+  await app.press("id:settings");
+  expect(app.texts()).toContain("Result: Settings opened");
+});
 test("card header action clears long title and description and remains operable", async () => {
   const app = await open("fixtures/card-stories.tsx", { platform: "macos" });
   const action = app.layout("id:details")!,

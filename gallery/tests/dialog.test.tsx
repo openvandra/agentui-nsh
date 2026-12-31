@@ -34,7 +34,19 @@ test("dialog wide and full sizes use the source desktop insets", async () => {
   expect(full.height).toBe(836);
 });
 
-test("dialog form announces description focuses input and restores trigger", async () => {
+test("desktop dialog focuses the first enabled control on each open and keeps Tab order", async () => {
+  const app = await open("./fixtures/overlay-stories.tsx", { platform: "macos", width: 1100, height: 800 });
+  for (let i = 0; i < 2; i++) {
+    await app.press("id:edit-trigger");
+    await app.waitUntil(() => app.viewStyle("id:project-name")?.opacity === 0.75);
+    await app.keyboard.press("tab");
+    await app.waitUntil(() => app.viewStyle("id:save-project")?.opacity === 0.75);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.count("role:dialog[Edit details]") === 0);
+  }
+});
+
+test("dialog form respects explicit input focus, announces description and restores trigger", async () => {
   const app = await open("./fixtures/overlay-stories.tsx", { platform: "macos", width: 1100, height: 800 });
   for (let n = 0; n < 3 && app.viewStyle("id:dialog-trigger")?.opacity !== 0.75; n++) await app.keyboard.press("tab");
   await app.keyboard.press("enter");
