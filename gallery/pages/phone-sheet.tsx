@@ -1,7 +1,7 @@
 // Gallery states for the phone-sheet pattern; sample data only.
 import { signal, View } from "nsh";
-import { Button, Text, PhoneSheet } from "agentui-nsh/ui";
-import { type Page, Row, Section } from "../page";
+import { Button, DrawerHeader, PhoneSheet, Text } from "agentui-nsh/ui";
+import { type Page, Row } from "../page";
 function Demo() {
   const opened = signal(false);
   const edge = signal<"bottom" | "top" | "left" | "right">("bottom");
@@ -29,13 +29,17 @@ function Demo() {
         title="Details"
         detents={["medium", "large"]}
       >
-        <Text size="md" weight="semibold">
-          Details
-        </Text>
-        <Text tone="muted">Review the sample workspace.</Text>
-        <Button testID="close" onPress={() => opened.set(false)}>
-          Done
-        </Button>
+        <DrawerHeader>
+          <Text size="md" weight="semibold">
+            Details
+          </Text>
+        </DrawerHeader>
+        <View class="gap-2 px-4 pb-4">
+          <Text tone="muted">Review the sample workspace.</Text>
+          <Button testID="close" onPress={() => opened.set(false)}>
+            Done
+          </Button>
+        </View>
       </PhoneSheet>
     </View>
   );

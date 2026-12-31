@@ -8,7 +8,7 @@
     {
       "story": "WithForm",
       "status": "test",
-      "evidence": "gallery/tests/dialog.test.tsx: dialog form announces description focuses input and restores trigger (Close); controlled dialog can veto close button Escape and backdrop covers cancellation requests."
+      "evidence": "gallery/tests/dialog.test.tsx covers initial focus, explicit input focus, Tab order, description, focus restoration and cancellation of dismissal."
     },
     {
       "story": "ScrollableContent",
@@ -105,16 +105,19 @@
     ],
     "evidence": [
       "gallery/tests/dialog.test.tsx",
+      "gallery/tests/backdrop-tint.test.tsx",
       "gallery/tests/dialog-phone.test.tsx",
       "gallery/tests/dialog-constraints.test.tsx",
       "gallery/tests/dialog-reader.test.tsx",
       "gallery/tests/nested-overlays.test.tsx",
       "gallery/tests/alert-dialog.test.tsx",
-      "crates/agentui/tests/dialogs.rs"
+      "crates/agentui/tests/dialogs.rs",
+      "crates/agentui/tests/ui_primitives.rs"
     ],
     "differences": [
       "Dialog holds its optional trigger (api.json held: dialog): the Root's open state and the trigger in DialogContent's component; no Root, Trigger, Portal or Overlay parts. Its content is made each time it opens.",
-      "On nsh-base's dialog layer (`nsh_base::dialog()`, no look of its own): agentui's backdrop (`bg-overlay`, the index.css dark tint) and popup on it; the layer keeps the keyboard focus and screen readers inside and gives the focus back as it goes; Escape and a press on the backdrop close it.",
+      "The native dialog layer contains and restores focus. Desktop dialogs focus the first enabled tab stop unless the app sets focus. Touch dialogs leave initial focus to the app to avoid opening the keyboard.",
+      "The default backdrop uses bg-overlay with a 4pt blur. An opaque mask on macOS keeps the system material from adding another tint.",
       "The popup's placing classes (`fixed top-1/2 left-1/2 -translate-*`, `inset-8`, `max-sm:bottom-0`) are the layer's place (crate::popup::ModalPlace): centred 1rem in, a wide one 2rem from top and bottom, a full one filling the window 2rem in, on a phone a sheet across the bottom or the whole screen.",
       "The popup scrolls with a sticky footer. gallery/tests/dialog.test.tsx checks footer bounds and position across scrolling on a native host.",
       "Fixtures use agentui's composition (DialogHeader, DialogTitle, DialogDescription, DialogFooter children; `closeLabel`) in place of the TSX library's title, description, footer and labels props; `testID` names the popup (`:panel`, `:body` gone), the backdrop keeps `:backdrop`. agentui's title line is 16pt (`leading-none`): the close button's middle meets it 8pt down, not 12 (dialog-reader).",

@@ -52,6 +52,29 @@ test("Sidebar OpensWhereTheReaderArrives respects deliberate folds until arrival
   await app.press("role:button[To docs]");
   expect(app.accessibility("role:button[app]")?.expanded).toBe(true);
 });
+test("nested disclosure keeps its own space beside an iconless title", async () => {
+  const app = await story();
+  const title = "id:sidebar-title:child";
+  const toggle = (action: string) => `role:button[${action} the conversation under Check example]`;
+  const checkSpace = (action: string) => {
+    const fold = app.layout(toggle(action))!;
+    expect(app.layout(title)!.x).toBeGreaterThan(fold.x + fold.width);
+  };
+  checkSpace("Hide");
+  const leaf = app.layout("id:sidebar-title:spec")!;
+  // The next level's leaf needs no extra disclosure slot.
+  expect(leaf.x).toBe(app.layout(title)!.x);
+  await app.press(toggle("Hide"));
+  await app.waitFor(toggle("Show"));
+  checkSpace("Show");
+  await app.press("role:button[To cache]");
+  await app.press(title);
+  expect(app.texts()).toContain("Selected");
+  expect(app.count(toggle("Show"))).toBe(1);
+  await app.press(toggle("Show"));
+  await app.waitFor("id:sidebar-title:spec");
+  checkSpace("Hide");
+});
 test("Sidebar ChildrenCountForTheirProject reopens every ancestor of a grandchild", async () => {
   const app = await story();
   await app.press("role:button[docs]");

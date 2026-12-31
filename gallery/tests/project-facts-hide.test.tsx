@@ -1,5 +1,18 @@
 // v0.1.56 ProjectPageFactsHide checks the source's intermediate width and column alignment.
 import { test, open, expect } from "nsh/test";
+test("the gallery gives project rows a visible viewport and keeps the last column in bounds", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 800 });
+  await app.press("id:page:project-facts-hide");
+  await app.waitFor("text:desktop");
+  const row = app.layout("id:conversation-row:first")!;
+  expect(row.height).toBeGreaterThan(0);
+  expect(row.clipped).toBe(false);
+  await app.press("role:button[Wide]");
+  await app.waitFor("text:fix/example");
+  const end = app.layout("id:conversation-meta:first:3")!;
+  expect(end.x + end.width).toBeLessThanOrEqual(1100 - 24);
+  expect(end.clipped).toBe(false);
+});
 test("ProjectPageFactsHide removes facts by list width and keeps surviving columns aligned", async () => {
   const app = await open("fixtures/project-facts-hide.tsx", { platform: "macos", width: 1000, height: 800 });
   await app.waitFor("text:desktop");

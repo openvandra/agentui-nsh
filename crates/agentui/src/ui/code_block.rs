@@ -896,6 +896,10 @@ pub fn CodeBlockContent(
     let first_line = move || props.start_line.get();
     // Count the source, never the preview. Opening the fold cannot invalidate
     // the result. Keep it while a snapshot finishes and coalesce later tokens.
+    // Count ordinary buffers before first layout so a folded preview and
+    // the expanded chunks reserve the same number of digits. Keep the work
+    // bounded for large streaming payloads.
+    const COUNT_WINDOW: usize = 256 * 1024;
     let count = signal(0usize);
     let submit = crate::window::streaming_worker(
         |raw: Option<SharedString>, cancel: Option<&crate::window::Cancel>| {
@@ -905,7 +909,7 @@ pub fn CodeBlockContent(
                 if cancel.is_some_and(crate::window::Cancel::stopped) {
                     break;
                 }
-                n += chunk.iter().filter(|&&b| b == b'\n').count();
+                n += memchr::memchr_iter(b'\n', chunk).count();
             }
             n
         },
@@ -913,14 +917,14 @@ pub fn CodeBlockContent(
     );
     effect(move || {
         let raw = props.text.get();
-        let large = raw.as_ref().filter(|s| s.len() > 16384);
+        let large = raw.as_ref().filter(|s| s.len() > COUNT_WINDOW);
         if let Some(source) = large
             && count.get_untracked() == 0
         {
             // First large snapshot only: bound the synchronous work. There is
             // at least one more line of content beyond the sampled newlines.
-            let prefix = &source.as_bytes()[..16384];
-            count.set(1 + prefix.iter().filter(|&&b| b == b'\n').count());
+            let prefix = &source.as_bytes()[..COUNT_WINDOW];
+            count.set(1 + memchr::memchr_iter(b'\n', prefix).count());
         }
         let small = large.is_none();
         submit(raw, small);
@@ -928,8 +932,52 @@ pub fn CodeBlockContent(
     if let Some(b) = block {
         effect(move || b.total.set(count.get()));
     }
+    let has_max_height = move || props.max_height.get().is_some();
+    // Open long blocks, explicit `chunks` mode, or blocks revealing a
+    // search match materialize 64-line chunks near the parent scroll viewport.
+    let chunked = computed(move || {
+        let renderer = props.renderer.get();
+        let folded = block.is_some_and(|b| b.folded());
+        let is_open = block.is_none_or(|b| b.open.get() || !b.long.get());
+        props.text.with(|t| t.is_some())
+            && !row_mode()
+            && !folded
+            && is_open
+            && match renderer {
+                CodeBlockRenderer::Chunks => true,
+                CodeBlockRenderer::Native | CodeBlockRenderer::Lines => false,
+                CodeBlockRenderer::Auto => {
+                    // A native, unwrapped block keeps one gutter and one syntax
+                    // context. Allow its final chunk to fill as tokens arrive
+                    // after the 500th line, without remounting the whole block.
+                    let wrap = props.wrap.get();
+                    let constrained =
+                        has_max_height() || block.is_some_and(|b| b.lines.get().is_some());
+                    let limit = if wrap {
+                        64
+                    } else if constrained {
+                        500
+                    } else {
+                        500usize.next_multiple_of(super::code_chunks::CHUNK_LINES)
+                    };
+                    props.reveal_line.get().is_some()
+                        || props.text.with(|t| {
+                            t.as_ref().is_some_and(|s| {
+                                s.len() > if wrap { 16384 } else { 65536 }
+                                    || s.lines().nth(limit).is_some()
+                            })
+                        })
+                }
+            }
+    });
+
     // The text's lines (a trailing newline is not a line), those it renders, the rest's count.
     let shown = computed(move || {
+        // The virtual list has its own index. Do not allocate a second
+        // string per source line in the inactive renderer on every update.
+        if chunked.get() {
+            return Vec::new();
+        }
         let Some(raw) = visible() else {
             return Vec::new();
         };
@@ -963,7 +1011,6 @@ pub fn CodeBlockContent(
     let numbers_id = part_id(block, "numbers");
     let code_id = part_id(block, "code");
     let block_tid = untracked(|| block.and_then(|b| b.test_id.get().map(|s| s.to_string())));
-    let has_max_height = move || props.max_height.get().is_some();
     let bounded = untracked(has_max_height);
     if bounded {
         // The inner scroll owns its chunks, even when the block is in a list row.
@@ -1180,44 +1227,6 @@ pub fn CodeBlockContent(
             })
         })
     };
-
-    // Open long blocks, explicit `chunks` mode, or blocks revealing a
-    // search match materialize 64-line chunks near the parent scroll viewport.
-    let chunked = computed(move || {
-        let renderer = props.renderer.get();
-        let folded = block.is_some_and(|b| b.folded());
-        let is_open = block.is_none_or(|b| b.open.get() || !b.long.get());
-        props.text.with(|t| t.is_some())
-            && !row_mode()
-            && !folded
-            && is_open
-            && match renderer {
-                CodeBlockRenderer::Chunks => true,
-                CodeBlockRenderer::Native | CodeBlockRenderer::Lines => false,
-                CodeBlockRenderer::Auto => {
-                    // A native, unwrapped block keeps one gutter and one syntax
-                    // context. Allow its final chunk to fill as tokens arrive
-                    // after the 500th line, without remounting the whole block.
-                    let wrap = props.wrap.get();
-                    let constrained =
-                        has_max_height() || block.is_some_and(|b| b.lines.get().is_some());
-                    let limit = if wrap {
-                        64
-                    } else if constrained {
-                        500
-                    } else {
-                        500usize.next_multiple_of(super::code_chunks::CHUNK_LINES)
-                    };
-                    props.reveal_line.get().is_some()
-                        || props.text.with(|t| {
-                            t.as_ref().is_some_and(|s| {
-                                s.len() > if wrap { 16384 } else { 65536 }
-                                    || s.lines().nth(limit).is_some()
-                            })
-                        })
-                }
-            }
-    });
 
     let chunks_id = part_id(block, "chunks");
     let chunked_body = {

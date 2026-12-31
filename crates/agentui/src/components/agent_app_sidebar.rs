@@ -9,17 +9,17 @@
 //! rebound). Folds are crate::shell::fold's store, by id. Row actions show
 //! on hover or focus by their row's group state, with no state per row.
 // tsx2rs-override: src/components/agent-app/agent-app-sidebar.tsx#AgentAppSidebar
-// source-sha256: 4efd0a33e4dfea3e5a0740a9b3848907a37c65d07ddbe56fdf553f824b724e14
-// source-rev: 00d0a93
+// source-sha256: c9b87f387656b5e7b52afa1ec66bd5609ff69677115cdfc6793d2767f3291e16
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-sidebar.tsx#SidebarShell
-// source-sha256: dc68aef5af4bd7c8d84a57df834d1f0393389ce9e4c02b4f6e58769d236d0fe5
-// source-rev: 00d0a93
+// source-sha256: e8ffd817199684179c81982752a2ef559f19ffa8a494f02ea1b29efcad9b899a
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-sidebar.tsx#SidebarEdge
 // source-sha256: c64ccb0b48f81cbc8f10e9fa95f35663027ca4c52711edd3cdb8dafb9082e0ad
 // source-rev: 00d0a93
 // tsx2rs-override: src/components/agent-app/agent-app-sidebar.tsx#AgentAppAreaSidebar
-// source-sha256: c9a337b00bbe0ef619fe5e5e34dce5f7ec9a6b793b572dd4a9720d11c3b35d08
-// source-rev: 00d0a93
+// source-sha256: 0176cf0b3bcf33ddc14db3778186e824d16e56fd26602954d326dbe56287c852
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-sidebar.tsx#AreaRow
 // source-sha256: 149b3de58d1a80b0018ecb8579dcead3fa14617b479f24e779b255aee6c991ed
 // source-rev: 00d0a93
@@ -90,7 +90,10 @@
 use std::rc::Rc;
 
 use nsh_core::{
-    AccessibilityValue, TouchEvent, TouchPhase, element::Idiom, keymap::When, platform::Os,
+    AccessibilityValue, TouchEvent, TouchPhase,
+    element::{Idiom, StyleRefinement},
+    keymap::When,
+    platform::Os,
     prelude::*,
 };
 // The idiom JS sees: over the prelude's.
@@ -710,8 +713,39 @@ const CURRENT: &str = "bg-background dark:bg-sidebar-accent";
 const PROJECT_HEAD: &str = "font-medium text-muted-foreground hover:text-sidebar-foreground";
 /// A row's facts at its end: small, in the faintest grey.
 const ROW_META: &str = "ms-auto shrink-0 ps-1 text-xs text-subtle-foreground";
-/// A group's name: a step under its rows.
-const GROUP_LABEL: &str = "h-8 text-xs text-subtle-foreground";
+const ROW_TIME: &str = "ps-1 truncate text-xs text-subtle-foreground text-end tabular-nums";
+// A verbose timestamp must not take the title's space from the entire list.
+const MAX_TIME_WIDTH: f32 = 96.0;
+
+/// Center the label's line box within the same height as its sibling action.
+fn group_label(label: impl Fn() -> SharedString + 'static) -> AnyElement {
+    view()
+        .h_8()
+        .justify_center()
+        .child(
+            text(label)
+                .role(AccessibilityRole::Header)
+                .px_2()
+                .number_of_lines(1)
+                .app_class(Some(SharedString::from(
+                    "text-xs font-medium text-subtle-foreground",
+                ))),
+        )
+        .into_element()
+}
+
+/// The list clips both sides of a full-width row. Paint the raised outline
+/// inside the row while keeping the theme's soft shadow outside.
+fn row_shadow(s: StyleRefinement, current: bool) -> StyleRefinement {
+    if !current {
+        return s;
+    }
+    let mut layers = crate::theme::shadow::RAISED.layers();
+    if let Some(outline) = layers.first_mut() {
+        outline.inset = true;
+    }
+    s.shadow(layers)
+}
 
 fn class(parts: &[&str]) -> Option<SharedString> {
     Some(SharedString::from(
@@ -812,12 +846,62 @@ fn gives_way<E: Element>(e: E, has_actions: bool) -> E {
     }
 }
 
-/// Fades a row's trailing item in place for the desktop hover menu without
-/// collapsing its layout box.
-fn fade_for_menu(e: View, menu_open: Signal<bool>) -> View {
-    e.style_with(move |s| if menu_open.get() { s.opacity(0.0) } else { s })
-        .group_hover(|s| s.opacity(0.0))
-        .group_focus_within(|s| s.opacity(0.0))
+/// Reserve the same space after every status mark in a list. A time uses
+/// at least the source's 36pt column, including 4pt of leading padding.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct RowColumns {
+    mark: bool,
+    time: f32,
+}
+
+impl RowColumns {
+    fn for_rows(rows: &[Row]) -> Self {
+        let mut columns = Self::default();
+        let mut times = std::collections::HashSet::new();
+        for row in rows {
+            let Row::Line(line) = row else { continue };
+            columns.mark |= line.mark.is_some();
+            if line.timed || line.time.is_some() {
+                columns.time = columns.time.max(36.0);
+            }
+            if columns.time < MAX_TIME_WIDTH
+                && let Some(time) = &line.time
+                && times.insert(time)
+            {
+                let width =
+                    crate::shell::rail_fit::name_width(time, crate::theme::number::text_xs());
+                columns.time = columns.time.max(width.ceil() + 4.0).min(MAX_TIME_WIDTH);
+            }
+        }
+        columns
+    }
+
+    /// Including the 8pt gap before each column.
+    fn after_status(self) -> f32 {
+        let mark = if self.mark { 24.0 } else { 0.0 };
+        mark + if self.time > 0.0 {
+            self.time + 8.0
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Only the last column gives way to the menu. Keep its layout box so
+/// revealing the button never moves the other marks or the title.
+fn fade_for_menu(
+    e: View,
+    has_hover_menu: bool,
+    menu_open: Signal<bool>,
+    last: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    if !has_hover_menu {
+        return e;
+    }
+    let fade = move |s: StyleRefinement| if last() { s.opacity(0.0) } else { s };
+    e.style_with(move |s| if menu_open.get() { fade(s) } else { s })
+        .group_hover(|s| s.style_with(fade))
+        .group_focus_within(|s| s.style_with(fade))
 }
 
 /// The props a cell reads.
@@ -873,6 +957,7 @@ impl Interaction {
 /// The context a cell needs: the sidebar's own handles.
 #[derive(Clone, Copy)]
 struct Cx {
+    columns: Memo<RowColumns>,
     interaction: Interaction,
     current: Prop<Option<AppCurrent>>,
     props: Data,
@@ -1011,7 +1096,7 @@ fn go_button(
             .current(current)
             .accessibility_label(move || Some(label()))
             .on_open(move |_: &SharedString| cx.go(target()))
-            .style_when(current, |s| s.shadow(crate::theme::shadow::RAISED.layers()))
+            .style_with(move |s| row_shadow(s, current()))
             .app_class(class_of);
         if let Some(tm) = tm_link.clone() {
             let tm_a = tm.clone();
@@ -1043,7 +1128,7 @@ fn go_button(
                     ..AccessibilityState::default()
                 })
                 .on_press(move |_: &PressEvent| cx.go(target()))
-                .style_when(current, |s| s.shadow(crate::theme::shadow::RAISED.layers()))
+                .style_with(move |s| row_shadow(s, current()))
                 .app_class(class_of)
                 .children(children())
                 .into_element();
@@ -1052,7 +1137,7 @@ fn go_button(
             .accessibility_label(move || Some(label()))
             .selected(current)
             .on_press(move || cx.go(target()))
-            .style_when(current, |s| s.shadow(crate::theme::shadow::RAISED.layers()))
+            .style_with(move |s| row_shadow(s, current()))
             .app_class(class_of)
             .children(children())
             .into_element()
@@ -1124,8 +1209,7 @@ fn row_menu(
             .accessible(false)
             .into_element()
     } else {
-        // Carry the row's status text as the trigger tooltip since the hover
-        // menu replaces the rightmost status slot under the pointer.
+        // The row's final column gives way to its hover menu.
         row_action_button(label, IconName::MoreHorizontal, Some(open), || "")
             .tooltip(
                 crate::ui::tooltip::tooltip()
@@ -1200,21 +1284,15 @@ fn heading_cell(cx: Cx, row: impl Fn() -> Option<Heading> + Copy + 'static) -> A
                 },
             ])
         })
-        .child(
-            text(move || {
-                cx.labels.with(|l| {
-                    if projects() {
-                        l.projects.clone()
-                    } else {
-                        l.conversations.clone()
-                    }
-                })
+        .child(group_label(move || {
+            cx.labels.with(|l| {
+                if projects() {
+                    l.projects.clone()
+                } else {
+                    l.conversations.clone()
+                }
             })
-            .role(AccessibilityRole::Header)
-            .app_class(Some(SharedString::from(format!(
-                "flex items-center px-2 {GROUP_LABEL}"
-            )))),
-        )
+        }))
         .child(when(
             move || row().is_some_and(|h| h.add),
             move || {
@@ -1709,6 +1787,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
     let two = move || l(|l| l.detail.is_some());
     let has_drawn = move || l(|l| l.drawn_icon) && cx.props.render_icon.with(Option::is_some);
     let has_icon = move || has_drawn() || l(|l| l.icon.is_some());
+    let has_fold = move || l(|l| l.parent && l.more.is_none());
     let label = move || {
         row().map_or_else(SharedString::default, |l| {
             let mut s = l.title.to_string();
@@ -1760,12 +1839,15 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
             } else {
                 ""
             },
-            if l(|l| l.nested) && !has_icon() && d == 0 {
+            // A fold replaces an icon on hover. Without an icon it needs
+            // its own leading slot, independent of the tree indentation.
+            if !has_icon() && (has_fold() || (d == 0 && l(|l| l.nested))) {
                 "ps-8"
+            } else if d > 0 {
+                "ps-2"
             } else {
                 ""
             },
-            if d > 0 { "ps-2" } else { "" },
             if active.get() { CURRENT } else { "" },
             if stands {
                 "text-sidebar-foreground"
@@ -1796,7 +1878,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                             let conv = find_conversation(&cx.props, &cid)?;
                             Some(render.render(SharedString::from(format!("icon:{cid}")), conv))
                         }));
-                    if untracked(move || l(|l| l.parent && l.more.is_none())) && !touch() {
+                    if untracked(has_fold) && !touch() {
                         el.group_hover(|s| s.opacity(0.0)).into_element()
                     } else {
                         el.into_element()
@@ -1810,7 +1892,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                     )
                     .size_4()
                     .test_id(&format!("sidebar-icon:{}", untracked(id)));
-                    if untracked(move || l(|l| l.parent && l.more.is_none())) && !touch() {
+                    if untracked(has_fold) && !touch() {
                         icon.group_hover(|s| s.opacity(0.0)).into_element()
                     } else {
                         icon.into_element()
@@ -1866,9 +1948,8 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                 .into_element(),
             {
                 let has_menu_hover = untracked(move || l(|l| l.menu)) && !touch();
-                // Pin a fixed 16pt status column at the very end of every row so
-                // time, mark, and the inline fold count flow to its left by true
-                // width without pushing status or needing width guesses.
+                let has_time = move || cx.columns.get().time > 0.0;
+                let has_mark = move || cx.columns.get().mark;
                 let status_slot = view()
                     .test_id(&format!("sidebar-status:{}", untracked(id)))
                     .size_4()
@@ -1885,11 +1966,6 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                                 })
                         },
                     ));
-                let status_slot: AnyElement = if has_menu_hover {
-                    fade_for_menu(status_slot, menu_open).into_element()
-                } else {
-                    status_slot.into_element()
-                };
                 view()
                     .flex_row()
                     .flex_shrink_0()
@@ -1897,43 +1973,9 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                     .gap_2()
                     .app_class(move || class(&[if two() { "h-6" } else { "" }]))
                     .child(when(
-                        move || l(|l| l.time.is_some() || l.timed),
-                        move || {
-                            text(move || row().and_then(|l| l.time).unwrap_or_default())
-                                .accessible(false)
-                                .flex_shrink_0()
-                                .min_w_9()
-                                .app_class(Some(SharedString::from(format!("{ROW_META} text-end"))))
-                        },
-                    ))
-                    .child(when(
-                        move || l(|l| l.mark.is_some()),
-                        move || {
-                            view().size_4().flex_shrink_0().child(
-                                glyph_stroked(
-                                    move || {
-                                        row()
-                                            .and_then(|l| l.mark)
-                                            .map_or(IconName::Folder01, |m| m.0)
-                                    },
-                                    Some(IconTone::Muted),
-                                    "2",
-                                )
-                                .size_4()
-                                .test_id(&format!("sidebar-mark:{}", untracked(id)))
-                                .accessible(true)
-                                .role(AccessibilityRole::Image)
-                                .label(move || {
-                                    row().and_then(|l| l.mark).map(|m| m.1).unwrap_or_default()
-                                }),
-                            )
-                        },
-                    ))
-                    .child(when(
                         move || more() > 0,
                         move || {
-                            // Reserve the overlaid `sidebar-more` button's exact inline width
-                            // immediately left of the fixed 16pt status slot.
+                            // Leave room for the separate disclosure button before the status.
                             view()
                                 .flex_row()
                                 .flex_shrink_0()
@@ -1952,7 +1994,41 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                                 .child(text(move || more().to_string()).accessible(false))
                         },
                     ))
-                    .child(status_slot)
+                    .child(fade_for_menu(status_slot, has_menu_hover, menu_open, move || {
+                        !has_time() && !has_mark()
+                    }))
+                    .child(when(has_mark, move || {
+                        let slot = view().size_4().flex_shrink_0().child(when(
+                            move || l(|l| l.mark.is_some()),
+                            move || {
+                                glyph_stroked(
+                                    move || row().and_then(|l| l.mark).map_or(IconName::Folder01, |m| m.0),
+                                    Some(IconTone::Muted),
+                                    "2",
+                                )
+                                .size_4()
+                                .test_id(&format!("sidebar-mark:{}", untracked(id)))
+                                .accessible(true)
+                                .role(AccessibilityRole::Image)
+                                .label(move || row().and_then(|l| l.mark).map(|m| m.1).unwrap_or_default())
+                            },
+                        ));
+                        fade_for_menu(slot, has_menu_hover, menu_open, move || !has_time())
+                    }))
+                    .child(when(has_time, move || {
+                        let slot = view()
+                            .test_id(&format!("sidebar-time:{}", untracked(id)))
+                            .w(move || px(cx.columns.get().time))
+                            .h_4()
+                            .flex_shrink_0()
+                            .child(
+                                text(move || row().and_then(|l| l.time).unwrap_or_default())
+                                    .accessible(false)
+                                    .number_of_lines(1)
+                                    .app_class(Some(SharedString::from(ROW_TIME))),
+                            );
+                        fade_for_menu(slot, has_menu_hover, menu_open, || true)
+                    }))
                     .into_element()
             },
         ]
@@ -2041,9 +2117,10 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
+                // The end inset includes the status and its gap. Allow
+                // for the optional mark and time in either writing direction.
+                .me(move || px(cx.columns.get().after_status()))
                 .app_class(move || {
-                    // Always sits directly left of the fixed 16pt trailing status slot
-                    // (padding 8pt + status 16pt + gap 8pt = 32pt inset / 40pt flat).
                     class(&[
                         "gap-0.5 px-1 rounded-md text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 ring-sidebar-ring",
                         if touch() {
@@ -2094,7 +2171,7 @@ fn line_cell(cx: Cx, row: impl Fn() -> Option<Line> + Copy + 'static) -> AnyElem
             },
         ))
         .child(when(
-            move || l(|l| l.parent && l.more.is_none()),
+            has_fold,
             move || {
                 let fold = crate::press::button()
                     .accessibility_label(move || {
@@ -2705,6 +2782,7 @@ pub fn AgentAppSidebar(
         });
     });
     let c = Cx {
+        columns: computed(move || rows.with(|rows| RowColumns::for_rows(rows))),
         interaction,
         current: props.current,
         props: Data {
@@ -3053,11 +3131,21 @@ fn shell(s: Shell) -> AnyElement {
         }
     };
     let sheet_class = move || {
-        if layout.folded.get() && !layout.rail_in_sidebar.get() {
-            // Beside the rail, which is clear of the system's column.
-            Some(SharedString::from(match layout.sides.get().0 {
-                0.0 => "left-12".to_owned(),
-                start => format!("left-[{}px]", start + 48.0),
+        if layout.folded.get() {
+            // A folded app uses the desktop Sheet width (including its cap).
+            // The standalone phone Sidebar keeps its own 18rem default.
+            if layout.rail_in_sidebar.get() {
+                return Some(SharedString::from("w-3/4"));
+            }
+            let (left, right) = layout.sides.get();
+            let start = left + layout.rail_width.get() as f32;
+            let width = window().width.0;
+            let room = (width - start - right).max(0.0);
+            // A labelled rail can take up over a quarter of a narrow window.
+            Some(SharedString::from(if room < width * 0.75 {
+                format!("left-[{start}px] w-[{room}px]")
+            } else {
+                format!("left-[{start}px] w-3/4")
             }))
         } else if from_bar.get() {
             // All of the page, for the bar's button closes it: it keeps clear
@@ -3478,11 +3566,7 @@ pub fn AgentAppAreaSidebar(
                 .child(when(
                     move || section.with(|s| s.label.is_some()),
                     move || {
-                        text(move || section.with(|s| s.label.clone().unwrap_or_default()))
-                            .role(AccessibilityRole::Header)
-                            .app_class(Some(SharedString::from(format!(
-                                "flex items-center px-2 {GROUP_LABEL}"
-                            ))))
+                        group_label(move || section.with(|s| s.label.clone().unwrap_or_default()))
                     },
                 ))
                 .child(view().role(AccessibilityRole::List).child(each(
@@ -3582,7 +3666,7 @@ fn area_row(
                         .current(current)
                         .accessibility_label(move || Some(item.with(|i| i.label.clone())))
                         .on_open(move |_: &SharedString| go())
-                        .style_when(current, |s| s.shadow(crate::theme::shadow::RAISED.layers()))
+                        .style_with(move |s| row_shadow(s, current()))
                         .app_class(class_of)
                         .children(content())
                         .into_element()
@@ -3593,7 +3677,7 @@ fn area_row(
                     .accessibility_label(move || Some(item.with(|i| i.label.clone())))
                     .selected(current)
                     .on_press(go)
-                    .style_when(current, |s| s.shadow(crate::theme::shadow::RAISED.layers()))
+                    .style_with(move |s| row_shadow(s, current()))
                     .app_class(class_of)
                     .children(content())
                     .into_element()
@@ -3769,6 +3853,9 @@ pub fn AgentAppConversationRow(
     let has_menu = move || props.has_menu.get() || props.menu.with(Option::is_some);
     let show_menu =
         move || has_menu() && (touch() || hovered.get() || focused.get() || menu_open.get());
+    let replace_last = move || show_menu() && !touch();
+    let has_time = move || props.conversation.with(|c| c.time.is_some());
+    let has_mark = move || props.conversation.with(|c| c.mark.is_some());
     let is_open = move || {
         let key = format!("{}:children", props.conversation.with(|c| c.id.clone()));
         fold.open(&key, true)
@@ -3884,7 +3971,7 @@ pub fn AgentAppConversationRow(
     let row_button = crate::press::button()
         .accessibility_label(row_label)
         .on_press(on_activate)
-        .style_when(active, |s| s.shadow(crate::theme::shadow::RAISED.layers()))
+        .style_with(move |s| row_shadow(s, active()))
         .app_class(button_class)
         .child(when(
             move || {
@@ -3953,43 +4040,6 @@ pub fn AgentAppConversationRow(
                 .flex_shrink_0()
                 .items_center()
                 .gap_2()
-                .child(when(
-                    move || props.conversation.with(|c| c.time.is_some()),
-                    move || {
-                        text(move || {
-                            props
-                                .conversation
-                                .with(|c| c.time.clone().unwrap_or_default())
-                        })
-                        .accessible(false)
-                        .app_class(Some(SharedString::from(format!("{ROW_META} text-end"))))
-                    },
-                ))
-                .child(when(
-                    move || props.conversation.with(|c| c.mark.is_some()),
-                    move || {
-                        glyph_stroked(
-                            move || {
-                                props
-                                    .conversation
-                                    .with(|c| c.mark.as_ref().map(|m| m.icon))
-                                    .unwrap_or(IconName::Folder01)
-                            },
-                            Some(IconTone::Muted),
-                            "2",
-                        )
-                        .size_4()
-                        .flex_shrink_0()
-                        .accessible(true)
-                        .role(AccessibilityRole::Image)
-                        .label(move || {
-                            props
-                                .conversation
-                                .with(|c| c.mark.as_ref().map(|m| m.label.clone()))
-                                .unwrap_or_default()
-                        })
-                    },
-                ))
                 .child(
                     view()
                         .test_id(&format!("sidebar-status:{id_for_test}"))
@@ -3998,7 +4048,7 @@ pub fn AgentAppConversationRow(
                         .items_center()
                         .justify_center()
                         .style_with(move |s| {
-                            if show_menu() && !touch() {
+                            if replace_last() && !has_time() && !has_mark() {
                                 s.opacity(0.0)
                             } else {
                                 s
@@ -4012,7 +4062,51 @@ pub fn AgentAppConversationRow(
                                     .label(move || mark_label().unwrap_or_default())
                             },
                         )),
-                ),
+                )
+                .child(when(
+                    has_mark,
+                    move || {
+                        glyph_stroked(
+                            move || {
+                                props
+                                    .conversation
+                                    .with(|c| c.mark.as_ref().map(|m| m.icon))
+                                    .unwrap_or(IconName::Folder01)
+                            },
+                            Some(IconTone::Muted),
+                            "2",
+                        )
+                        .size_4()
+                        .flex_shrink_0()
+                        .style_with(move |s| {
+                            if replace_last() && !has_time() { s.opacity(0.0) } else { s }
+                        })
+                        .accessible(true)
+                        .role(AccessibilityRole::Image)
+                        .label(move || {
+                            props
+                                .conversation
+                                .with(|c| c.mark.as_ref().map(|m| m.label.clone()))
+                                .unwrap_or_default()
+                        })
+                    },
+                ))
+                .child(when(
+                    has_time,
+                    move || {
+                        text(move || {
+                            props
+                                .conversation
+                                .with(|c| c.time.clone().unwrap_or_default())
+                        })
+                        .accessible(false)
+                        .min_w_9()
+                        .max_w(px(MAX_TIME_WIDTH))
+                        .flex_shrink_0()
+                        .style_with(move |s| if replace_last() { s.opacity(0.0) } else { s })
+                        .app_class(Some(SharedString::from(ROW_TIME)))
+                    },
+                )),
         );
 
     let (side, align) = if phone() {

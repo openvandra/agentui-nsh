@@ -45,6 +45,16 @@ test("select sizes preserve desktop trigger heights and independent values", asy
   expect(app.layout("role:combobox[Project]")!.height).toBe(32);
   expect(app.layout("role:combobox[Small project]")!.height).toBe(28);
   await app.press("role:combobox[Small project]");
+  const list = app.layout("role:listbox")!,
+    trigger = app.layout("role:combobox[Small project]")!;
+  expect(Math.abs(list.x + list.width / 2 - trigger.x - trigger.width / 2)).toBeLessThanOrEqual(1);
+  for (const label of ["acme", "example.com", "Unavailable"]) {
+    const option = `role:option[${label}]`,
+      row = app.layout(option)!,
+      title = app.layout(`${option} >> text:${label}`)!;
+    expect(title.x - row.x).toBe(8);
+    expect(row.x + row.width - title.x - title.width).toBe(32);
+  }
   await app.press("role:option[example.com]");
   expect(app.count("role:option[example.com]")).toBe(0);
   expect(app.texts()).toContain("example.com");

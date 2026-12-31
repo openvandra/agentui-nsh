@@ -6,39 +6,44 @@
 //! (agentui's ModeContext, here the renderer's `RailMode`). The bar's fit
 //! (a row, squeezed, wrapped; names or icons only) is crate::shell::rail_fit:
 //! each item's width into a keyed map, the fit a memo.
+// tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#AgentAppRailLabel
+// source-sha256: 9178864b0b6cce6e0029d8cf6b6e1e45ed093e5a068a0481d2dba907cbd29b1a
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#RailButton
-// source-sha256: 04f8ee36548ab526b0f32590891bc173e0dbd66a4e6463a4cdebe0d8e489009a
-// source-rev: 00d0a93
+// source-sha256: 03060346d934d1ebfdf2e4fcd682000e002c0515d7491c851497654235766ab3
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#RailControls
-// source-sha256: becf9e06362f437ab6f1d76d0dd75d12e307c099e628478e7b7912033244f705
-// source-rev: 00d0a93
+// source-sha256: 75c762402503a2788afe682920e9e30e4587310668d0391d8bc9e1423e9c11dd
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#RailColumn
-// source-sha256: 0b9e5f4479b02537fbe930def238de908a48faf9bf5f1bdc7247f8c75690e849
-// source-rev: 00d0a93
+// source-sha256: 3ae4c146e7f9aa41c1631c03c304661a2237b79229d15ac2a708b76b170c6c16
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#AgentAppRail
-// source-sha256: 1f82e15f5a537a2e8d3fd55336bc57a5a7853c74b82f227b253a0db2d4c017b0
-// source-rev: 00d0a93
+// source-sha256: c9a4ddd35ebf743ccca633fa62c4bb2ca13d427777545bac27c04daeef800018
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#RailBar
 // source-sha256: cd79f0c8b7c6e08ef8d57606edea8d1c2b6615037912bb9498333f41eec1d03b
 // source-rev: 00d0a93
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#AgentAppRailBrand
-// source-sha256: 718e4c55bca43269b2e62a680003147bdcd42c0e950bb95649e8bd6f5028aa7e
-// source-rev: 00d0a93
+// source-sha256: bc6c86e87e0efce73f19bf955aec05e95020f630aedaf8e333312ecc151b190e
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#AgentAppRailFooter
-// source-sha256: 0a3b3a94287730c44ca5d3e6276527ae235bde1259f775a10e79cd417890639f
-// source-rev: 00d0a93
+// source-sha256: bce0adcdfb12511ee329b650b840730ad836798a490c9a9771b9bc538055b3a0
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#AgentAppRailItem
-// source-sha256: f6840623c291eeffdb8ad68e20fef8f79153c8e19c87e403f709a99ddc51d888
-// source-rev: 00d0a93
+// source-sha256: 00c26bd4162a255c5d0c2a40c6a426cb0348a106550cb539dee88d38520fb8a9
+// source-rev: 936d32b
 // tsx2rs-override: src/components/agent-app/agent-app-rail.tsx#AgentAppRailMenu
 // source-sha256: a99e1617300e5439c2dfbf2592077cef43292efaae24b13a80488428fb042372
 // source-rev: 00d0a93
 
-use nsh_core::prelude::*;
+use nsh_core::{LineHeight, element::StyleRefinement, platform::Os, prelude::*};
 
 use super::agent_app::{RailMode, RailSource, place_rail, use_agent_app_layout};
 use crate::scroll::page_scroll;
-use crate::shell::rail_fit::{Fit, RailFit};
+use crate::shell::layout::RAIL_WIDTH;
+use crate::shell::rail_fit::{Fit, RailFit, name_width};
+use crate::theme::{color, number};
 use crate::ui::{
     button::{ButtonSize, ButtonVariant},
     icon::{IconName, glyph_stroked},
@@ -47,7 +52,7 @@ use crate::ui::{
 
 /// agentui's `sidebarRow`: the sidebar's ink, softer icons but the
 /// current one's, the current one on the main area's colour.
-const SIDEBAR_ROW: &str = "text-sidebar-foreground hover:bg-sidebar-accent";
+const SIDEBAR_ROW: &str = "border-0 text-sidebar-foreground hover:bg-sidebar-accent";
 const CURRENT: &str = "bg-background dark:bg-sidebar-accent";
 
 /// Where the rail is drawn. A Rust renderer's content reads the mode its
@@ -65,54 +70,133 @@ fn mode() -> RailMode {
     })
 }
 
-/// agentui's `RailButton`/`railItem`: 32pt on desktop, 44pt real hit target
-/// on touch (no pseudo-elements), its icon, its name in a hint at
-/// its end.
+/// The props of [`AgentAppRailLabel`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct AgentAppRailLabelProps {
+    /// The full name of the item.
+    pub children: Prop<SharedString>,
+}
+
+/// A name beside a column icon, also available to custom rail triggers.
+#[component]
+pub fn AgentAppRailLabel(props: AgentAppRailLabelProps) -> impl IntoElement {
+    let labels = use_agent_app_layout().rail_labels;
+    text(move || props.children.get())
+        .accessible(false)
+        .min_w_0()
+        .flex_1()
+        .truncate()
+        .style_with(move |s| {
+            if labels.get() {
+                s.text_size(px(number::text_sm()))
+                    .line_height(LineHeight::Points(px(number::leading_sm())))
+            } else {
+                s.hidden()
+            }
+        })
+}
+
+fn column_style(s: StyleRefinement, labels: bool, current: bool, coarse: bool) -> StyleRefinement {
+    let s = if coarse { s.size(px(44.0)) } else { s.size_8() };
+    let s = if labels {
+        s.w_full().justify_start().px_2().gap_2()
+    } else {
+        s.justify_center()
+    };
+    if current {
+        s.font_weight(FontWeight::MEDIUM)
+            .shadow(crate::theme::shadow::RAISED.layers())
+    } else {
+        s.font_weight(FontWeight::NORMAL)
+    }
+}
+
+// The same face on an area link, a toggle and the folded sidebar's actions.
+// Keep the trigger mounted across a width change so it keeps keyboard focus.
+macro_rules! column_face {
+    ($trigger:expr, $name:ident, $label:ident, $current:ident) => {{
+        let labels = use_agent_app_layout().rail_labels;
+        let coarse = !matches!(crate::platform::idiom(), nsh_core::element::Idiom::Desktop);
+        let room = signal(0.0_f32);
+        let fits = move || {
+            labels.get()
+                && room.get() > 0.0
+                && name_width(&$label(), number::text_sm()) <= room.get() + 0.5
+        };
+        // AppKit leaves hints to the pointer. Also expose a cut name to Tab.
+        let anchor = element_ref();
+        let focused = signal(false);
+        let hovered = signal(false);
+        if os() == Os::MacOs {
+            anchor.on_focus_in(move || focused.set(true));
+            anchor.on_focus_out(move || focused.set(false));
+        }
+        $trigger
+            .accessibility_label(move || Some($label()))
+            .current($current)
+            .element_ref(&anchor)
+            .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+            .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+            .tooltip(
+                crate::ui::tooltip::tooltip()
+                    .side(crate::ui::tooltip::TooltipSide::InlineEnd)
+                    .disabled(fits)
+                    .open(move || focused.get().then_some(true))
+                    .on_open_change(move |open: &bool| {
+                        if !open {
+                            focused.set(false);
+                        }
+                    })
+                    .child(text($label)),
+            )
+            .flex_row()
+            .items_center()
+            .style_with(move |s| column_style(s, labels.get(), $current(), coarse))
+            .app_class(move || {
+                Some(SharedString::from(if $current() {
+                    format!("{SIDEBAR_ROW} {CURRENT}")
+                } else {
+                    SIDEBAR_ROW.to_string()
+                }))
+            })
+            .child(
+                glyph_stroked($name, None, "2")
+                    .size_4()
+                    .style_with(move |s| {
+                        s.tint_color(if $current() || hovered.get() {
+                            color::sidebar_foreground()
+                        } else {
+                            color::muted_foreground()
+                        })
+                    }),
+            )
+            .child(
+                agent_app_rail_label()
+                    .children($label)
+                    .on_layout(move |b: &Bounds<Points>| {
+                        if room.get_untracked() != b.size.width.0 {
+                            room.set(b.size.width.0);
+                        }
+                    }),
+            )
+    }};
+}
+
 fn rail_button(
     name: impl Fn() -> IconName + 'static,
     label: impl Fn() -> SharedString + Copy + 'static,
     current: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> crate::ui::button::ButtonElement {
-    let coarse = !matches!(crate::platform::idiom(), nsh_core::element::Idiom::Desktop);
-    crate::ui::button::button()
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::IconSm)
-        .accessibility_label(move || Some(label()))
-        .current(current)
-        .tooltip(
-            crate::ui::tooltip::tooltip()
-                .side(crate::ui::tooltip::TooltipSide::InlineEnd)
-                .child(text(label)),
-        )
-        .on_press(press)
-        .style_with(move |s| {
-            let s = if coarse { s.size(px(44.0)) } else { s.size_8() };
-            if current() {
-                s.shadow(crate::theme::shadow::RAISED.layers())
-            } else {
-                s
-            }
-        })
-        .app_class(move || {
-            Some(SharedString::from(if current() {
-                format!("{SIDEBAR_ROW} {CURRENT}")
-            } else {
-                SIDEBAR_ROW.to_string()
-            }))
-        })
-        .child(
-            glyph_stroked(name, None, "2")
-                .accessible(false)
-                .size_4()
-                .app_class(move || {
-                    Some(SharedString::from(if current() {
-                        "text-sidebar-foreground"
-                    } else {
-                        "text-muted-foreground"
-                    }))
-                }),
-        )
+    column_face!(
+        crate::ui::button::button()
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+            .on_press(press),
+        name,
+        label,
+        current
+    )
 }
 
 /// agentui's `RailControls`: where the sidebar is folded, the rail's first
@@ -223,8 +307,7 @@ fn column(header: Prop<Option<Slot>>, body: impl Fn() -> AnyElement + 'static) -
     when(
         move || !layout.phone.get(),
         move || {
-            // Beside an inset sidebar, or under a titlebar, one surface with it: no rule.
-            let plain = move || layout.titlebar.get() || layout.sidebar_inset.get() == Some(true);
+            let inset = move || layout.sidebar_inset.get() == Some(true);
             // agentui's column is a flex column that scrolls: its areas fill
             // it, the footer at its foot. nsh's scroll sizes its content by
             // the content, so the content is at least as tall as the column.
@@ -233,7 +316,7 @@ fn column(header: Prop<Option<Slot>>, body: impl Fn() -> AnyElement + 'static) -
                 .test_id("agent-app-rail")
                 .relative()
                 .z_index(20)
-                .w_12()
+                .w(move || px(layout.rail_width.get().max(RAIL_WIDTH) as f32))
                 .flex_shrink_0()
                 .on_layout(move |b: &Bounds<Points>| {
                     let h = b.size.height.0;
@@ -242,8 +325,12 @@ fn column(header: Prop<Option<Slot>>, body: impl Fn() -> AnyElement + 'static) -
                     }
                 })
                 .app_class(move || {
-                    Some(SharedString::from(if plain() {
+                    // Match the surface around the main card, even when the
+                    // sidebar slides away or opens in a sheet.
+                    Some(SharedString::from(if layout.titlebar.get() {
                         "bg-frame text-sidebar-foreground"
+                    } else if inset() {
+                        "bg-sidebar text-sidebar-foreground"
                     } else {
                         "bg-frame text-sidebar-foreground border-r border-sidebar-border"
                     }))
@@ -261,7 +348,8 @@ fn column(header: Prop<Option<Slot>>, body: impl Fn() -> AnyElement + 'static) -
                                 crate::platform::idiom(),
                                 nsh_core::element::Idiom::Desktop
                             );
-                            Some(SharedString::from(match (coarse, plain()) {
+                            let seamless = layout.titlebar.get() || inset();
+                            Some(SharedString::from(match (coarse, seamless) {
                                 (false, true) => "px-2 pt-4 pb-4",
                                 (false, false) => "p-2",
                                 (true, true) => "px-0.5 pt-3 pb-3",
@@ -277,9 +365,9 @@ fn column(header: Prop<Option<Slot>>, body: impl Fn() -> AnyElement + 'static) -
     .into_element()
 }
 
-/// agentui's `RailColumn`: the column at the window's start edge from
-/// 640pt, 48pt for a mouse and a finger alike, the sidebar's button where
-/// it is folded, then the app's areas. None on a phone.
+/// agentui's `RailColumn`: the column at the window's start edge,
+/// 48pt for icons or 192pt with labels. It starts with the folded
+/// sidebar's actions and gives way to the menu on a phone.
 #[component]
 pub fn RailColumn(props: RailColumnProps) -> impl IntoElement {
     column(props.header, move || props.children.into_element())
@@ -311,6 +399,7 @@ pub fn AgentAppRail(props: AgentAppRailProps) -> impl IntoElement {
             .optional_label(move || Some(props.label.get()))
             .flex_1()
             .min_h_0()
+            .w_full()
             .items_center()
             .gap_1()
             .child(props.children)
@@ -368,14 +457,24 @@ pub struct AgentAppRailBrandProps {
 /// letter on the text's colour, 24pt in a rail item's place.
 #[component]
 pub fn AgentAppRailBrand(props: AgentAppRailBrandProps) -> impl IntoElement {
+    let labels = use_agent_app_layout().rail_labels;
     view()
+        .flex_row()
         .mb_2()
         .size_8()
         .flex_shrink_0()
         .items_center()
         .justify_center()
+        .style_when(labels, |s| {
+            s.w_full()
+                .justify_start()
+                .gap_1()
+                .px_1()
+                .font_weight(FontWeight::SEMIBOLD)
+        })
         .child(
             view()
+                .flex_shrink_0()
                 .role(AccessibilityRole::Image)
                 .optional_label(move || Some(props.label.get()))
                 .size_6()
@@ -395,6 +494,7 @@ pub fn AgentAppRailBrand(props: AgentAppRailBrandProps) -> impl IntoElement {
                 ))
                 .child(props.children),
         )
+        .child(agent_app_rail_label().children(props.label))
 }
 
 /// The props of [`AgentAppRailFooter`].
@@ -440,6 +540,7 @@ pub fn AgentAppRailFooter(props: AgentAppRailFooterProps) -> impl IntoElement {
     }
     view()
         .test_id("agent-app-rail-footer")
+        .w_full()
         .app_class(Some(SharedString::from("mt-auto")))
         .items_center()
         .gap_1()
@@ -654,50 +755,23 @@ fn rail_link(
     href: impl Fn() -> Option<SharedString> + 'static,
     press: impl Fn() + 'static,
 ) -> AnyElement {
-    let coarse = !matches!(crate::platform::idiom(), nsh_core::element::Idiom::Desktop);
-    nsh_base::link()
-        .disabled(disabled)
-        .href(href)
-        .open_with(nsh_base::LinkOpenWith::App)
-        .current(current)
-        .accessibility_label(move || Some(label()))
-        .on_open(move |_: &SharedString| press())
-        .tooltip(
-            crate::ui::tooltip::tooltip()
-                .side(crate::ui::tooltip::TooltipSide::InlineEnd)
-                .child(text(label)),
-        )
-        .style_with(move |s| {
-            let s = if coarse { s.size(px(44.0)) } else { s.size_8() };
-            if current() {
-                s.shadow(crate::theme::shadow::RAISED.layers())
-            } else {
-                s
-            }
-        })
-        .items_center()
-        .justify_center()
-        .rounded(px(crate::theme::number::radius_md()))
-        .app_class(move || {
-            Some(SharedString::from(if current() {
-                format!("{SIDEBAR_ROW} {CURRENT}")
-            } else {
-                SIDEBAR_ROW.to_string()
+    // The app handles local navigation. Passing its path as a native
+    // destination would put a second hint below the name. Keep destinations
+    // for web anchors and external links.
+    column_face!(
+        nsh_base::link()
+            .disabled(disabled)
+            .href(move || href().filter(|url| {
+                os() == Os::Web || !url.starts_with('/') || url.starts_with("//")
             }))
-        })
-        .child(
-            glyph_stroked(name, None, "2")
-                .accessible(false)
-                .size_4()
-                .app_class(move || {
-                    Some(SharedString::from(if current() {
-                        "text-sidebar-foreground"
-                    } else {
-                        "text-muted-foreground"
-                    }))
-                }),
-        )
-        .into_element()
+            .open_with(nsh_base::LinkOpenWith::App)
+            .on_press(press)
+            .rounded(px(number::radius_md())),
+        name,
+        label,
+        current
+    )
+    .into_element()
 }
 
 /// The props of [`AgentAppRailMenu`].

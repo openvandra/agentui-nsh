@@ -12,10 +12,19 @@ test("inline code keeps source-sized muted spans in one text flow and wraps in t
     expect(code.backgroundColor?.slice(-2)).toBe("99");
     const styled = app.layout("id:code-probe >> text:linux-box")!;
     const reference = app.layout("id:unpad >> text:linux-box")!;
-    expect(styled.width).toBe(reference.width);
+    // Padding is two 4pt spacers. The headless text measurer rounds the
+    // advances of the synthetic attachments differently from AppKit.
+    const padding = styled.width - reference.width;
+    if (native) {
+      expect(padding).toBe(8);
+    } else {
+      expect(padding).toBeGreaterThanOrEqual(8);
+      expect(padding).toBeLessThanOrEqual(16);
+    }
     const paragraph = "The sample passes on linux-box, then continues.";
-    expect(app.spanStyle("id:short >> text:" + paragraph).fontSize).toBe(16);
-    expect(app.spanStyle("id:short >> text:" + paragraph).lineHeight).toBe(28);
+    expect(app.texts()).toContain(paragraph);
+    expect(app.spanStyle("id:short >> text:The sample").fontSize).toBe(16);
+    expect(app.spanStyle("id:short >> text:then continues.").lineHeight).toBe(28);
     expect(styled.height).toBe(28);
     expect(reference.height).toBe(28);
     const long = "acme/packages/cache/".repeat(8);

@@ -3802,6 +3802,13 @@ class ComponentEmitter {
     this.scroll = undefined;
     const notMade = this.notMade;
     this.notMade = undefined;
+    // Input values have no text child to pick up the body's foreground below. Apply
+    // that default before the field's own classes so an explicit color still wins.
+    if (rule.methods && this.t.baseTextColor) {
+      const ink: StylePart[] = [];
+      this.token(`text-${this.t.baseTextColor}`, rule, ink);
+      parts.unshift(...ink);
+    }
     // A border width with no color of its own takes the base layer's border color.
     const base = this.t.baseBorderColor;
     const widthIdx = parts.findIndex((p) => /^border(_[1-9]|_[tblrxyse])?$/.test(p.lowered.call?.method ?? "") && !/px\(0\.0\)/.test(JSON.stringify(p.lowered.call?.args)));
@@ -3824,7 +3831,14 @@ class ComponentEmitter {
     }
     // The icons it holds follow its text color (CSS's currentColor): the nearest text-color class,
     // a cva group's per variant, or one under a state (`data-checked:`), as an icon tone.
-    this.inks.push(this.inkOf(parts, j));
+    const ink = this.inkOf(parts, j);
+    if (rule.forward?.indeterminate && ink?.state === "checked") {
+      // A mixed checkbox shows its indicator on the unfilled surface. Keep the
+      // tone reactive when the value switches directly between mixed and checked.
+      this.prelude.push(`crate::ink::provide(move || if props.indeterminate.get() { IconTone::Default } else { ${ink.tone} });`);
+      this.uses.add("super::icon::IconTone");
+      this.inks.push(undefined);
+    } else this.inks.push(ink);
     // An icon child takes this element's `[&>svg]:size-N`.
     const popupOverlay = rule.popup === "positioner" || rule.popup === "hint";
     if (popupOverlay) this.regionHost = true;
@@ -3926,7 +3940,12 @@ class ComponentEmitter {
     this.holder = { tokens: classLits(j.attrs.find((a) => a.form === "class")?.class), only: children.length === 1, took: false };
     const portal = this.portalKids;
     this.portalKids = [];
+    const outerMixed = this.mixedIndicator;
+    if (rule.showWhen === "checked" && this.fields.some((f) => f.tsName === "indeterminate")) {
+      this.mixedIndicator = true;
+    }
     const kids = [...portal, ...mergeIconPairs(children.map((c) => this.element(c, false)).filter((k) => k !== ""))];
+    this.mixedIndicator = outerMixed;
     const tookPadding = this.holder.took;
     this.holder = outerHolder;
     this.pseudo = ownPseudo;
@@ -4062,6 +4081,14 @@ class ComponentEmitter {
     const only = j.children.length === 1 ? j.children[0] : undefined;
     const virtHolder = only?.k === "expr" && only.form === "map" && !!this.t.virtualList?.(this.file.file, this.c.name, only.text);
     let ctor = (virtHolder ? undefined : scrollCtor) ?? rule.rust;
+    // Apply the cursor to the interactive branch and reset it while disabled.
+    if (root && ctor === "nsh_base::button()") {
+      const pointer = parts.findIndex((p) => !p.when && p.lowered.token === "cursor-pointer");
+      if (this.branch === "button" || pointer >= 0) ctor = "crate::press::button()";
+      if (pointer >= 0) parts.splice(pointer, 1);
+    }
+    if (ctor === "nsh_base::tab()") ctor += ".when(group.is_some(), crate::press::control)";
+    if (ctor === "nsh_base::checkbox()") ctor = "crate::press::choice(nsh_base::checkbox())";
     // An element made from an attribute (`<img src>`: nsh's `image(src)`); its `alt` its name, an
     // empty one decorative (out of the screen reader's tree, as a browser leaves it).
     if (ctor.includes("$src")) {
@@ -4128,7 +4155,9 @@ class ComponentEmitter {
       // so an element holding text runs and no color of its own starts with that color (the
       // caller's classes, applied after, still override it).
       // A link takes its color from the text around it (Tailwind's preflight: `color: inherit`).
-      const inheritsText = ownSlot === "trace-title" || ownSlot === "trace-icon";
+      // A nested text wrapper (for example the divider label) already inherits
+      // an explicit color from its parent. Leave state-only colors conditional.
+      const inheritsText = ownSlot === "trace-title" || ownSlot === "trace-icon" || this.inks.some((ink) => ink && !ink.state);
       const baseText = inheritsText || /^nsh_base::link\(\)/.test(ctor) ? undefined : this.t.baseTextColor;
       if (baseText && !this.insideOwner && !parts.some((p) => p.lowered.call?.method === "text_color" && !p.when && !p.lowered.element && !p.lowered.refine.length)) {
         parts.unshift({ lowered: { token: "(base text color)", status: "typed", refine: [], conds: [], call: { method: "text_color", args: [{ k: "color", token: baseText }] } } });
@@ -4274,12 +4303,13 @@ class ComponentEmitter {
       const others = extra.filter((e) => e !== nameCall && !e.startsWith(".tone(") && !/^\.(accessible|accessibility_elements_hidden)\(/.test(e));
       if (nameCall && !others.length && !(rule.calls ?? []).length) {
         const nm = nameCall.slice(".name(".length, -1);
+        const iconExpr = this.mixedIndicator ? `if props.indeterminate.get() { IconName::MinusSign } else { ${nm} }` : nm;
         const tn = toneCall ? `Some(${toneCall.slice(".tone(".length, -1)})` : "None";
         // agentui's `strokeWidth` (2 on its own icons; the icons' own is 1.5).
         const stroke = j.attrs.find((a) => a.name === "strokeWidth")?.value?.replace(/"/g, "");
         const strokeOk = stroke && /^\d+(\.\d+)?$/.test(stroke) && stroke !== "1.5";
         this.uses.add(strokeOk ? "super::icon::glyph_stroked" : "super::icon::glyph");
-        const glyph = strokeOk ? `glyph_stroked(move || ${nm}, ${tn}, ${JSON.stringify(stroke)})` : `glyph(move || ${nm}, ${tn})`;
+        const glyph = strokeOk ? `glyph_stroked(move || ${iconExpr}, ${tn}, ${JSON.stringify(stroke)})` : `glyph(move || ${iconExpr}, ${tn})`;
         out = wrapCalls.length ? `view()${wrapCalls.join("")}${styleChain(parts, variants, this.writer)}.child(${glyph}.w_full().h_full())` : `${glyph}${styleChain(parts, variants, this.writer)}`;
       } else {
         const icon = ctor + (rule.calls ?? []).join("") + extra.join("") + tone + ".w_full().h_full()";
@@ -4343,7 +4373,8 @@ class ComponentEmitter {
     // base-ui renders an Indicator only while its value holds.
     if (rule.showWhen) {
       const read = this.controlledReads.get(rule.showWhen);
-      out = read ? `when(move || ${read}, move || ${out})` : out;
+      const mixed = rule.showWhen === "checked" && this.fields.some((f) => f.tsName === "indeterminate");
+      out = read ? `when(move || ${mixed ? "props.indeterminate.get() || " : ""}${read}, move || ${out})` : out;
     }
     if (siblingSlot) out += ".element_ref(&sibling_node)";
     if (ownSlot === "trace-line") {
@@ -4363,6 +4394,9 @@ class ComponentEmitter {
     }
     return out;
   }
+
+  /** True while emitting children of a checkbox indicator that supports `indeterminate`. */
+  mixedIndicator = false;
 
   /** The shimmer conditions of the element being built (its `shimmer` classes'). */
   shimmers?: string[];
@@ -4869,6 +4903,18 @@ class ComponentEmitter {
     ].join("\n");
   }
 
+  /** nsh-base wraps render_item in a column. Stretch that wrapper across the option and center
+   * it vertically. Keep the trailing padding inside the rendered row, which anchors the check. */
+  optionRow(tokens: string[], when?: string) {
+    const padding: StylePart[] = [];
+    const outer = ["cursor-pointer", "disabled:cursor-default"];
+    for (const t of tokens) {
+      if (/^pr-/.test(t)) this.token(t, undefined, padding, when);
+      else outer.push(t === "items-center" ? "justify-center" : t);
+    }
+    return { outer, padding };
+  }
+
   /** A class string with a phone's own classes: chosen once (the idiom does not change). */
   idiomClass(name: string, doc: string, base: string[], phone: string[]): string {
     if (!phone.length) return this.classConst(name, doc, base.join(" "));
@@ -5259,7 +5305,7 @@ class ComponentEmitter {
       return n ? [...sv, u.replace(/\[calc\(.*\)\]$/, `[${Number(n)}px]`)].join(":") : t;
     };
     const btnTokens = (extra: string[]) =>
-      this.nshClasses(this.mergeClasses([...(bv ? this.cvaTokens(bv, { variant: "ghost", size: "icon-xs" }) : []), ...(igb ? this.cvaTokens(igb, { size: "icon-xs" }) : []), ...extra].filter((t) => !/^(has-\[|aria-|dark:aria-|active:not-|\[&|in-data-|group\/|bg-clip-padding|whitespace-nowrap|transition-|outline-none|select-none|focus-visible:)/.test(t)).map((t) => evalCalc(t.replace(/^data-pressed:/, "active:"))))).join(" ");
+      "cursor-pointer disabled:cursor-default " + this.nshClasses(this.mergeClasses([...(bv ? this.cvaTokens(bv, { variant: "ghost", size: "icon-xs" }) : []), ...(igb ? this.cvaTokens(igb, { size: "icon-xs" }) : []), ...extra].filter((t) => !/^(has-\[|aria-|dark:aria-|active:not-|\[&|in-data-|group\/|bg-clip-padding|whitespace-nowrap|transition-|outline-none|select-none|focus-visible:)/.test(t)).map((t) => evalCalc(t.replace(/^data-pressed:/, "active:"))))).join(" ");
     const trigPart = this.part("trigger");
     const trigUse = this.findEl(inputPart?.returns[0]?.jsx, (e) => e.tag === "InputGroupButton");
     const trigExtra = lits(trigUse).filter((t) => !/^group-has-/.test(t));
@@ -5305,9 +5351,13 @@ class ComponentEmitter {
           }),
         ).filter((t) => !/^(relative|w-full|cursor-|outline-|select-|\[&)/.test(t)),
       ).concat("group");
+    const ck = indEnum?.variants.find((v) => v.literal === "check")?.name;
+    const cb = indEnum?.variants.find((v) => v.literal === "checkbox")?.name;
+    const check = this.optionRow(itemTok(false), ck && cb ? `props.indicator.get() == ${indEnum!.name}::${ck}` : undefined);
+    const checkbox = this.optionRow(itemTok(true), cb ? `props.indicator.get() == ${indEnum!.name}::${cb}` : undefined);
     const itemPhone: string[] = [];
-    const itemCheck = this.idiomClass("ITEM_CLASS", "Each row's classes (agentui's ComboboxItem's).", itemTok(false), itemPhone);
-    const itemBox = this.idiomClass("ITEM_CLASS_CHECKBOX", "Each row's classes with a checkbox before it.", itemTok(true), []);
+    const itemCheck = this.idiomClass("ITEM_CLASS", "Each row's classes (agentui's ComboboxItem's).", check.outer, itemPhone);
+    const itemBox = this.idiomClass("ITEM_CLASS_CHECKBOX", "Each row's classes with a checkbox before it.", checkbox.outer, []);
     const groupCls = this.nshClasses(lits(this.partEl("label"))).join(" ");
     // A row: its checkbox (`indicator="checkbox"`), its title, and the tick while chosen (`"check"`).
     const boxEl = this.findEl(itemEl, (e) => e.attrs.some((a) => a.name === "data-slot" && a.value === "combobox-item-checkbox"));
@@ -5332,10 +5382,8 @@ class ComponentEmitter {
     for (const t of indLits.filter((t) => !/^(pointer-events-|flex$|text-)/.test(t))) this.token(t, undefined, ip);
     const indTone = indLits.map((t) => t.match(/^text-([\w-]+)$/)?.[1]).find(Boolean);
     const tick = glyphOf(this.findEl(ind, (e) => !!this.t.element(e.module, e.tag)?.iconAttr), 16, indTone ? this.t.icon?.toneOf?.(indTone) : undefined);
-    const ck = indEnum?.variants.find((v) => v.literal === "check")?.name;
-    const cb = indEnum?.variants.find((v) => v.literal === "checkbox")?.name;
     const row = [
-      "view().flex_row().items_center().gap_2().flex_1().min_w_0()",
+      "view().flex_row().items_center().gap_2().w_full().min_w_0()" + styleChain([...check.padding, ...checkbox.padding], [], this.writer),
       box && cb ? `.child(when(move || props.indicator.get() == ${indEnum!.name}::${cb}, { let v0 = v0.clone(); move || { let v0 = v0.clone(); let v1 = v0.clone(); ${box} } }))` : "",
       ".child(nsh_core::prelude::text(e.title.clone()).min_w_0().flex_1())",
       tick && ck ? `.child(when({ let v0 = v0.clone(); move || props.indicator.get() == ${indEnum!.name}::${ck} && ${sel} }, move || view()${styleChain(ip, [], this.writer)}.items_center().justify_center().child(${tick})))` : "",
@@ -6111,7 +6159,7 @@ class ComponentEmitter {
     const icon = this.findEl(trig, (e) => !!this.t.element(e.module, e.tag)?.iconAttr);
     const iconEl = icon ? this.element(icon, false) : "";
     const ph = JSON.stringify("");
-    const trigger = `view().element_ref(&trigger)${styleChain(parts, variants, this.writer)}
+    const trigger = `view().cursor_pointer().disabled_style(|s| s.cursor(nsh_core::Cursor::NotAllowed)).element_ref(&trigger)${styleChain(parts, variants, this.writer)}
       .when_some(joined, |v, part| v.style_with(move |s| part.corners(s)))
       .child(nsh_core::prelude::text(move || title.get().or_else(|| props.${placeholder.field}.get()).unwrap_or_else(|| ${ph}.into()))${styleChain(vp, [], this.writer)}.when(joined.is_some(), |v| v.flex_auto()))${iconEl ? `.child(${iconEl})` : ""}`;
     // The popup, the list, the rows and a group's header: class strings for nsh-base's parts.
@@ -6123,6 +6171,7 @@ class ComponentEmitter {
     const itemPhone: string[] = [];
     const itemBase = this.nshClasses([...classLits(item?.attrs.find((a) => a.form === "class")?.class)].map((t) => t.replace(/^data-disabled:/, "disabled:")).filter((t) => !/^(relative|w-full|cursor-|outline-|select-)/.test(t)), "", itemPhone);
     const groupCls = this.nshClasses(classLits(this.partEl("label")?.attrs.find((a) => a.form === "class")?.class)).join(" ");
+    const option = this.optionRow(itemBase);
     // A row: its title (ItemText's classes) and, while it is the chosen one, the indicator.
     const itemText = this.findEl(item, (e) => /\.ItemText$/.test(e.tag));
     const tp: StylePart[] = [];
@@ -6133,16 +6182,30 @@ class ComponentEmitter {
     for (const t of classLits(indSpan?.k === "el" ? indSpan.attrs.find((a) => a.form === "class")?.class : undefined).filter((t) => !/^(pointer-events-|flex$)/.test(t))) this.token(t, undefined, ip);
     const tick = this.findEl(ind, (e) => !!this.t.element(e.module, e.tag)?.iconAttr);
     const tickEl = tick ? this.element(tick, false) : "";
-    const itemContent = `match props.render_item.get() {
+    const itemContent = `match render_item.get() {
       Some(render) => render.render(format!("item:{}", e.value), e.value.clone()).min_w_0().flex_1().into_element(),
       None => nsh_core::prelude::text(e.title.clone())${styleChain(tp, [], this.writer)}.into_element(),
     }`;
-    const row = `view().flex_row().items_center().gap_2().flex_1().min_w_0().child(${itemContent})${tickEl ? `.child(when(move || value.get().as_deref() == Some(v.as_str()), move || view()${styleChain(ip, [], this.writer)}.items_center().justify_center().child(${tickEl})))` : ""}`;
+    const row = `view().flex_row().items_center().gap_2().w_full().min_w_0()${styleChain(option.padding, [], this.writer)}.child(${itemContent})${tickEl ? `.child(when(move || value.get().as_deref() == Some(v.as_str()), move || view()${styleChain(ip, [], this.writer)}.items_center().justify_center().child(${tickEl})))` : ""}`;
+    // NativeSelect has a platform-specific trigger and placement, but uses the same nsh-base list.
+    const menu = [
+      "list",
+      popupCls ? `.popup_class(move || crate::popup::list_popup_class(${this.classConst("POPUP_CLASS", "The popup's classes (agentui's SelectContent's).", popupCls)}))` : "",
+      listCls ? `.list_class(Some(SharedString::from(${JSON.stringify(listCls)})))` : "",
+      option.outer.length ? `.item_class(Some(SharedString::from(${this.idiomClass("ITEM_CLASS", "Each row's classes (agentui's SelectItem's).", option.outer, itemPhone)})))` : "",
+      groupCls ? `.group_class(Some(SharedString::from(${JSON.stringify(groupCls)})))` : "",
+      `.render_item(move |e: &nsh_base::SelectEntry| { crate::ink::provide_size(16.0); let v = e.value.clone(); ${row} })`,
+    ].filter(Boolean).join("\n");
+    this.moduleItems.set("select_menu", `/// The themed list shared by Select and NativeSelect.
+      pub(super) fn select_menu(list: nsh_base::SelectElement, value: Memo<Option<SharedString>>, render_item: Prop<Option<Renderer<SharedString>>>) -> nsh_base::SelectElement {
+        ${menu}
+      }`);
     // SelectContent's side and offset (its defaults), never over the trigger (`alignItemWithTrigger`).
     const content = this.part("content");
     const off = Number(content?.props.find((p) => p.name === "sideOffset")?.default ?? 0);
+    const align = content?.props.find((p) => p.name === "align")?.default?.replace(/"/g, "");
     return [
-      "nsh_base::select()",
+      "nsh_base::select().map(|list| select_menu(list, value, props.render_item))",
       ".when(joined.is_some(), |v| v.flex_shrink_0())",
       `.items(props.${items.field})`,
       `.value(move || nsh_base::SelectValue::Controlled(value.get()))`,
@@ -6153,12 +6216,8 @@ class ComponentEmitter {
       `.accessibility_label(move || props.${label.field}.get().or_else(|| labelled.get()))`,
       `.cover(Some(${content?.props.find((p) => p.name === "alignItemWithTrigger")?.default ?? "false"}))`,
       `.offset(px(${off.toFixed(1)}))`,
-      popupCls ? `.popup_class(move || crate::popup::list_popup_class(${this.classConst("POPUP_CLASS", "The popup's classes (agentui's SelectContent's).", popupCls)}))` : "",
-      listCls ? `.list_class(Some(SharedString::from(${JSON.stringify(listCls)})))` : "",
-      itemBase.length ? `.item_class(Some(SharedString::from(${this.idiomClass("ITEM_CLASS", "Each row's classes (agentui's SelectItem's).", itemBase, itemPhone)})))` : "",
-      groupCls ? `.group_class(Some(SharedString::from(${JSON.stringify(groupCls)})))` : "",
+      align ? `.align(Align::${pascal(align)})` : "",
       `.trigger(${trigger})`,
-      `.render_item(move |e: &nsh_base::SelectEntry| { crate::ink::provide_size(16.0); let v = e.value.clone(); ${row} })`,
       `.on_change(move |v: &Option<SharedString>| { value_own.set(v.clone()); cx.emit(${this.c.name}Event::Change(v.clone())) })`,
       `.on_open_change(move |e: &nsh_base::SelectEvent| { if let nsh_base::SelectEvent::OpenChange(open, _) = e { open_own.set(*open); cx.emit(${this.c.name}Event::OpenChange(*open)) } })`,
     ].filter(Boolean).join("\n");
@@ -6246,7 +6305,7 @@ class ComponentEmitter {
         const m = t.match(new RegExp(`^data-\\[swipe-direction=${d}\\]:((?:rounded|border)(?:-[\\w.]+)*)$`));
         return m ? [m[1]] : [];
       });
-      return `Placement::${sideOf[d]} => ${JSON.stringify(this.nshClasses([...base, ...own]).join(" "))},`;
+      return `Placement::${sideOf[d]} => ${JSON.stringify(this.nshClasses([...base, "border-border", ...own]).join(" "))},`;
     });
     // Its width at the sides: `[--drawer-content-width:75%]`, on a desktop or a pad `24rem`.
     const width = (sm: boolean) => {
@@ -6474,9 +6533,8 @@ class ComponentEmitter {
    * TSX library's Select shape (`items`, `value`, `defaultValue`, `placeholder`, `disabled`,
    * `invalid`, `size`, `Change`, `OpenChange`): a Rust component cannot read `<option>` children.
    * The trigger is the `<select>` element's classes (its wrapper's `has-[select:disabled]:` its
-   * own `disabled:`, `w-fit` its width) with the chosen title and the wrapper's icon; the list is
-   * nsh-base's own, the platform's pop-up list (agentui's options take the system's colors,
-   * `bg-[Canvas] text-[CanvasText]`), over the trigger on macOS as the system's pop-up button. */
+   * own `disabled:`, `w-fit` its width) with the chosen title and the wrapper's icon; nsh-base draws the
+   * list itself, with Select's tokens and the platform's default placement. */
   nativeNativeSelect(): string {
     const add = (tsName: string, rust: string, doc: string, attrs: string[] = []) => {
       const f = this.addField({ tsName, rust, doc });
@@ -6525,9 +6583,9 @@ class ComponentEmitter {
     for (const t of classLits(sel?.attrs.find((a) => a.form === "class")?.class)) if (t.startsWith("placeholder:")) this.token(t.slice("placeholder:".length), undefined, ph, "title.get().is_none()");
     const icon = this.findEl(root, (e) => !!this.t.element(e.module, e.tag)?.iconAttr);
     const iconEl = icon ? this.element(icon, false) : "";
-    const trig = `view().element_ref(&trigger).flex_row().items_center()${styleChain(parts, [], this.writer)}.child(nsh_core::prelude::text(move || title.get().or_else(|| props.${placeholder.field}.get()).unwrap_or_default()).flex_1().min_w_0().number_of_lines(1)${styleChain(ph, [], this.writer)})${iconEl ? `.child(${iconEl})` : ""}`;
+    const trig = `view().cursor_pointer().disabled_style(|s| s.cursor(nsh_core::Cursor::NotAllowed)).element_ref(&trigger).flex_row().items_center()${styleChain(parts, [], this.writer)}.child(nsh_core::prelude::text(move || title.get().or_else(|| props.${placeholder.field}.get()).unwrap_or_default()).flex_1().min_w_0().number_of_lines(1)${styleChain(ph, [], this.writer)})${iconEl ? `.child(${iconEl})` : ""}`;
     return [
-      "nsh_base::select()",
+      "nsh_base::select().map(|list| super::select::select_menu(list, value, Prop::from(None)))",
       `.items(props.${items.field})`,
       `.value(move || nsh_base::SelectValue::Controlled(value.get()))`,
       `.placeholder(props.${placeholder.field})`,
@@ -9731,9 +9789,10 @@ export function emitFile(ir: FileIR, t: Target, only?: string[]): EmitResult {
   // A constructor no element calls any more (the icon element when every icon is a glyph).
   for (const u of [...uses]) if (u === "super::icon::icon" && !/\bicon\(\)/.test(text)) uses.delete(u);
   // The idiom's type where no arm names it any more (a component left out by `only`).
-  if (uses.has("nsh_core::element::Idiom") && !/\bIdiom::/.test(bodies.join("\n") + [...moduleItems.values()].join("\n"))) uses.delete("nsh_core::element::Idiom");
+  const withHelpers = text + "\n" + [...moduleItems.values()].join("\n");
+  if (uses.has("nsh_core::element::Idiom") && !/\bIdiom::/.test(withHelpers)) uses.delete("nsh_core::element::Idiom");
   // The idiom JS sees (`crate::platform`): imported over the prelude's.
-  for (const f of ["idiom", "is_desktop"]) if (new RegExp(`(?<![\\w:])${f}\\(\\)`).test(text)) uses.add(f === "idiom" && t.shell?.(ir.file) ? "crate::platform::shell::idiom" : `crate::platform::${f}`);
+  for (const f of ["idiom", "is_desktop"]) if (new RegExp(`(?<![\\w:])${f}\\(\\)`).test(withHelpers)) uses.add(f === "idiom" && t.shell?.(ir.file) ? "crate::platform::shell::idiom" : `crate::platform::${f}`);
   // The library's scroll view (`crate::scroll`: buttons act while the keyboard is up), over the prelude's.
   if (/(?<![\w:.])scroll\(\)/.test(text)) uses.add("crate::scroll::scroll");
   const header = t.header(ir, comps.map((c) => c.name).join(", "));

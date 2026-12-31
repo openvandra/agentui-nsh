@@ -37,6 +37,9 @@ for (const rtl of [false, true]) {
         const statusBefore = row.project ? undefined : app.layout(`id:sidebar-status:${row.id}`)!;
         const titleBefore = row.project ? undefined : app.layout(`id:sidebar-title:${row.id}`)!;
         if (markBefore && statusBefore) {
+          const time = app.layout(`id:sidebar-time:${row.id}`)!;
+          expect(distance(box, statusBefore)).toBeGreaterThan(distance(box, markBefore));
+          expect(distance(box, markBefore)).toBeGreaterThan(distance(box, time));
           markColumn.push(distance(box, markBefore));
           statusColumn.push(distance(box, statusBefore));
           expect(
@@ -67,12 +70,14 @@ for (const rtl of [false, true]) {
           const markAfter = app.layout(`id:sidebar-mark:${row.id}`)!;
           const statusAfter = app.layout(`id:sidebar-status:${row.id}`)!;
           const titleAfter = app.layout(`id:sidebar-title:${row.id}`)!;
-          // Revealing "More" crossfades over the rightmost status column without shifting any item.
+          // The time gives way to the action without moving the title or covering either mark.
           expect(markAfter.x).toBe(markBefore!.x);
           expect(statusAfter.x).toBe(statusBefore!.x);
           expect(titleAfter.x).toBe(titleBefore!.x);
           expect(titleAfter.width).toBe(titleBefore!.width);
-          expect(Math.abs(distance(box, more) - distance(box, statusBefore!))).toBeLessThanOrEqual(1);
+          expect(distance(box, more) + more.width / 2).toBeLessThan(distance(box, markAfter) - markAfter.width / 2);
+          expect(app.viewStyle(`id:sidebar-time:${row.id}`)?.effectiveOpacity).toBe(0);
+          expect(app.viewStyle(`id:sidebar-status:${row.id}`)?.effectiveOpacity).toBe(1);
           expect(Math.abs(more.y + more.height / 2 - statusAfter.y - statusAfter.height / 2)).toBeLessThanOrEqual(1);
         }
       }

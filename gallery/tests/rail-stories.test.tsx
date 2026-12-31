@@ -48,6 +48,43 @@ test("Rail Default aligns the inset bar and footer and remains after sidebar col
   await app.keyboard.press("ctrl+b");
   expect(app.layout("role:group[Main]")!.x).toBeGreaterThan(rail.x + rail.width + 200);
 });
+test("Inset rail matches the area around the main card with the sidebar open or closed", async () => {
+  const app = await shell();
+  const toggle = "id:agent-app-header >> role:button[Toggle Sidebar]";
+  const rail = app.layout("id:agent-app-rail")!;
+  const checkSurface = () => {
+    const surround = app.viewStyle("id:agent-app")!.backgroundColor;
+    expect(surround).toBeTruthy();
+    expect(app.viewStyle("id:agent-app-rail")!.backgroundColor).toBe(surround);
+    expect(app.viewStyle("role:link[Chat]")!.backgroundColor).not.toBe(surround);
+  };
+  for (const scheme of ["light", "dark"] as const) {
+    await app.setColorScheme(scheme);
+    checkSurface();
+    await app.press(toggle);
+    await app.waitUntil(() => app.layout("role:group[Main]")!.x === rail.x + rail.width);
+    checkSurface();
+    await app.press(toggle);
+    await app.waitFor("id:agent-app-sidebar-bar");
+  }
+});
+test("Rail stays clickable with the sidebar offscreen and reopens the chosen area without resizing", async () => {
+  const app = await shell();
+  const toggle = "id:agent-app-header >> role:button[Toggle Sidebar]";
+  const rail = app.layout("id:agent-app-rail")!;
+  const sidebar = "id:agent-app-sidebar";
+  const width = app.layout(sidebar)!.width;
+  await app.press(toggle);
+  await app.waitUntil(() => app.layout("role:group[Main]")!.x === rail.x + rail.width);
+  // The rail can still have its full bounds while an offscreen sidebar covers its buttons.
+  await app.press("role:button[Search]");
+  await app.press("role:link[Files]");
+  expect(app.texts()).toContain("Route: /files · Searches: 1");
+  await app.press(toggle);
+  await app.waitUntil(() => app.layout(sidebar)?.width === width);
+  await app.waitFor("role:button[All files]");
+  expect(app.layout("role:button[All files]")!.clipped).toBe(false);
+});
 test("Rail PlainSidebar keeps its first area level with the plain topbar", async () => {
   const app = await shell();
   await app.press("role:button[Toggle plain sidebar]");

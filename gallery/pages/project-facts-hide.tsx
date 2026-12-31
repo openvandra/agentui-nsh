@@ -3,7 +3,7 @@ import { signal, View } from "nsh";
 import { Button } from "agentui-nsh/ui";
 import { type Page } from "../page";
 import { AgentAppProject, AgentAppConversations, AgentAppConversationList } from "agentui-nsh";
-const classes = { root: "flex-1", controls: "flex-row gap-2", page: "flex-1" };
+const classes = { root: "flex-1", controls: "flex-row flex-wrap gap-2", page: "flex-1 max-w-full" };
 const rows = [
   { id: "first", title: "Review example", meta: ["desktop", "fix/example", "$12.40", "1d"] },
   { id: "second", title: "Check example", meta: ["linux-box", "main", "$0.20", "2d"] },
@@ -56,5 +56,6 @@ export const page: Page = {
   id: "project-facts-hide",
   title: "Project Facts Hide",
   group: "components",
+  fill: true,
   render: ProjectFactsHideStory,
 };
