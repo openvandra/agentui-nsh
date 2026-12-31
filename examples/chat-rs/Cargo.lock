@@ -54,17 +54,17 @@ dependencies = [
 
 [[package]]
 name = "agentui-nsh"
-version = "0.1.42"
+version = "0.1.43"
 dependencies = [
- "chrono",
  "icu_normalizer",
  "nsh-base",
  "nsh-core",
- "nsh-i18n",
  "nsh-macros",
  "objc2-core-foundation",
  "png",
  "regex",
+ "serde_json",
+ "shadcn-nsh",
  "syntect",
  "two-face",
  "unicode-segmentation",
@@ -3333,6 +3333,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -3401,6 +3403,17 @@ dependencies = [
  "digest 0.11.3",
  "keccak",
  "sponge-cursor",
+]
+
+[[package]]
+name = "shadcn-nsh"
+version = "0.1.43"
+source = "git+https://github.com/openvandra/shadcn-nsh.git?tag=v0.1.43#3a57b5a0a2ed02fac0091d4ce317c0c1fe82ff5e"
+dependencies = [
+ "chrono",
+ "nsh-base",
+ "nsh-core",
+ "nsh-i18n",
 ]
 
 [[package]]
