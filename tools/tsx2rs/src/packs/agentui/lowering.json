@@ -358,6 +358,12 @@
   },
   "slotClasses": {
     "$comment": "Classes an element of a slot writes where CSS's grid is implicit and nsh 0.8's (taffy's) sizes it otherwise; each token stands for the ones given, under the same variants. alert-dialog-content uses flex-col (matching DialogContent) so nsh's scroll view lays out overflowing content at full height and pins its sticky footer rather than clamping grid rows to max-h. alert-dialog-header with media on a desktop: the title's col-start-2 makes CSS's second column, and the media's row-span-2 crosses the 1fr row. nsh sizes the implicit auto column wider than the media (the title 13pt right) and gives the first row less than the title, so the columns are written (auto 1fr: the media's width, then the text) and the rows sized by their content (in a content-sized grid CSS's 1fr row is its content). skeleton gates animate-pulse on motion-safe so reduced-motion stops pulsing. bubble-reactions replaces top-0 -translate-y-3/4 and bottom-0 translate-y-3/4 with -top-4.5 / -bottom-4.5 (18pt = 3/4 of min-h-6) so layout overflow and hit testing include the pill (nsh's update_overflow ignores transforms).",
+    "alert": {
+      "border": "border border-border"
+    },
+    "button": {
+      "inline-flex": "inline-flex in-data-[slot=card-content]:self-start"
+    },
     "alert-dialog-content": {
       "grid": "flex flex-col"
     },

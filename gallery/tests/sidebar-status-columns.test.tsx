@@ -2,9 +2,8 @@
 import { test, open, expect } from "nsh/test";
 import { isHeadless } from "./target";
 const headless = await isHeadless();
-// Status is always pinned to the rightmost column; time sits to its left at its true width,
-// so all five status marks share the exact same x and every time ends on one line.
-test("Sidebar StatusColumn pins status to the rightmost column while aligning times to its left", async () => {
+// Short, long and absent times all leave the same space after the status.
+test("Sidebar StatusColumn aligns status marks before the right-aligned times", async () => {
   const app = await open("fixtures/sidebar-status-columns.tsx", { platform: "macos", width: 1000, height: 800 });
   const rows = [
     "Check deploy Running",
@@ -18,7 +17,10 @@ test("Sidebar StatusColumn pins status to the rightmost column while aligning ti
   const end = (t: string) => app.layout(`role:navigation >> text:${t}`)!;
   const now = end("now");
   for (const t of ["1m", "2 hours", "1d"]) expect(end(t).x + end(t).width).toBe(now.x + now.width);
-  expect(now.x + now.width).toBeLessThan(first);
+  expect(now.x).toBeGreaterThan(first + 16);
+  const noTime = app.layout("id:sidebar-time:e")!;
+  expect(noTime.x).toBe(app.layout("id:sidebar-time:a")!.x);
+  expect(noTime.width).toBeGreaterThanOrEqual(36);
 });
 
 test("Sidebar RunningRow uses current-row emphasis and a named busy mark", async () => {

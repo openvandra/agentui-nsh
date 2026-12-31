@@ -48,12 +48,31 @@ mount(() => {
             {edge}
           </Button>
         ))}
+        <Button testID="edit-trigger" onPress={() => mode.set("edit")}>
+          Edit details
+        </Button>
+        <Dialog open={mode() === "edit"} onOpenChange={() => mode.set("")}>
+          <DialogHeader>
+            <DialogTitle>Edit details</DialogTitle>
+          </DialogHeader>
+          <Button disabled>Unavailable</Button>
+          <Input
+            testID="project-name"
+            accessibilityLabel="Project"
+            defaultValue="Example project"
+            focusStyle={{ opacity: 0.75 }}
+          />
+          <Button testID="save-project" focusStyle={{ opacity: 0.75 }} onPress={() => mode.set("")}>
+            Save
+          </Button>
+        </Dialog>
         {/* agentui's composition (the TSX library's title and description props). */}
         <Dialog open={mode() === "dialog"} onOpenChange={() => mode.set("")} onOpen={() => input?.focus()}>
           <DialogHeader>
             <DialogTitle>Rename item</DialogTitle>
             <DialogDescription>Choose a new name.</DialogDescription>
           </DialogHeader>
+          <Button>Use suggestion</Button>
           <Field>
             <FieldLabel>Name</FieldLabel>
             <Input

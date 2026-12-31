@@ -85,13 +85,72 @@ describe("agentui's ContextMenu parts (api.json `held: \"menu\"`, `context`)", {
   });
 });
 
+describe("agentui control rendering", { skip: skipTs || (!agentuiRoot && "no agentui checkout") }, () => {
+  const controls = ["select", "native-select", "input", "textarea", "checkbox", "alert", "drawer", "sidebar", "card", "button"];
+  const rust = new Map<string, string>();
+  before(async () => {
+    const { emitFile } = await import("../src/core/rust/emit.ts");
+    const { agentuiTarget } = await import("../src/packs/agentui/target.ts");
+    const files = controls.map((name) => `src/components/ui/${name}.tsx`);
+    const project = createProject(reactConfig(agentuiRoot), files.map((file) => join(agentuiRoot!, file)));
+    const packs = [agentuiPack(), shadcnPack({ tokens: agentuiTokens(), utilities: agentuiUtilities(), variants: agentuiVariants() })];
+    for (const [i, file] of files.entries()) {
+      const source = project.files.find((x) => project.rel(x.fileName) === file)!;
+      rust.set(controls[i], emitFile(analyzeFile(project, source, { packs }), agentuiTarget("test")).rust);
+    }
+  });
+  test("the native menu uses the themed Select list with its own trigger placement", () => {
+    assert.match(rust.get("native-select")!, /super::select::select_menu\(/);
+    assert.doesNotMatch(rust.get("native-select")!, /\.cover\(/);
+    assert.match(rust.get("select")!, /bg-popover.*text-popover-foreground/);
+    assert.match(rust.get("select")!, /\.align\(Align::Center\)/);
+  });
+  test("field values, alert outlines and drawer edges use their theme tokens", () => {
+    for (const field of ["input", "textarea"]) assert.match(rust.get(field)!, /\.text_color\(color::foreground\(\)\)/);
+    assert.match(rust.get("alert")!, /\.border_color\(color::border\(\)\)/);
+    for (const edge of ["t", "b", "l", "r"]) assert.match(rust.get("drawer")!, new RegExp(`border-border[^"]*border-${edge}\\b`));
+  });
+  test("a mixed checkbox has a visible dash indicator on the unfilled surface", () => {
+    const checkbox = rust.get("checkbox")!;
+    assert.match(checkbox, /props\.indeterminate\.get\(\)\s*\|\|\s*props\.checked\.get\(\)/);
+    assert.match(checkbox, /if props\.indeterminate\.get\(\)\s*\{\s*IconTone::Default/);
+    assert.match(checkbox, /if props\.indeterminate\.get\(\)\s*\{\s*IconName::MinusSign\s*\}\s*else\s*\{\s*IconName::Tick02\s*\}/);
+  });
+  test("the provider clips the translated offcanvas panel at the story boundary", () => {
+    const provider = rust.get("sidebar")!.split("pub fn SidebarProvider(")[1].split("pub fn Sidebar(")[0];
+    assert.match(provider, /\.overflow_hidden\(\)/);
+  });
+  test("buttons take their intrinsic width inside a card without shrinking block content", () => {
+    const content = rust.get("card")!.split("pub fn CardContent(")[1].split("pub fn CardFooter(")[0];
+    assert.doesNotMatch(content, /\.items_start\(\)/);
+    assert.match(rust.get("button")!, /if in_card_content\s*\{\s*s\.self_start\(\)/);
+  });
+});
+
+async function shadcnSrcRoot(repoRoot: string): Promise<string> {
+  const { execFileSync } = await import("node:child_process");
+  const { dirname } = await import("node:path");
+  const raw = execFileSync("cargo", ["metadata", "--locked", "--format-version", "1"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  const meta = JSON.parse(raw) as { packages: { name: string; manifest_path: string }[] };
+  const pkg = meta.packages.find((p) => p.name === "shadcn-nsh");
+  return pkg ? join(dirname(pkg.manifest_path), "src") : join(repoRoot, "crates", "agentui", "src");
+}
+
 describe("another module's held parts wrapped (agentui's Menubar on DropdownMenu's)", { skip: skipTs || (!agentuiRoot && "no agentui checkout") }, () => {
   test("its Trigger the button it renders, its Content the held menu, its classes the popup's", async () => {
     const { readFileSync } = await import("node:fs");
     const { repoRoot } = await import("../src/packs/agentui/project.ts");
-    const text = readFileSync(join(repoRoot, "crates", "agentui", "src", "ui", "menubar.rs"), "utf8");
+    const uiSrc = await shadcnSrcRoot(repoRoot);
+    const text = readFileSync(join(uiSrc, "ui", "menubar.rs"), "utf8");
     // A generated module: compiled by the crate's build (cargo test), read here for its shape.
-    assert.ok(text.includes("pub fn MenubarTrigger(") && /nsh_base::button\(\)[\s\S]*?\.expanded\(\|s\| s\.bg\(color::muted\(\)\)\)/.test(text));
+    const trigger = text.split("pub fn MenubarTrigger(")[1].split("\n}")[0];
+    assert.match(trigger, /crate::press::button\(\)[\s\S]*?\.expanded\(\|s\| s\.bg\(color::muted\(\)\)\)/);
+    const press = readFileSync(join(uiSrc, "press.rs"), "utf8");
+    assert.match(press, /fn button\(\) -> nsh_base::ButtonElement \{\s*control\(nsh_base::button\(\)\)/);
     assert.ok(text.includes("super::dropdown_menu::dropdown_menu()"));
     assert.ok(text.includes('"min-w-36 rounded-lg bg-popover p-1 text-popover-foreground shadow-md {}"'));
     // `data-variant={variant}` over DropdownMenuItem's own `variant`: passed on.
@@ -104,6 +163,7 @@ describe("agentui's connection parts (area-shell.ts, api.json `rewrite`)", { ski
   test("labels through a context, a line of facts, the icons' classes, a cut address", async () => {
     const { readFileSync } = await import("node:fs");
     const { repoRoot } = await import("../src/packs/agentui/project.ts");
+    const uiSrc = await shadcnSrcRoot(repoRoot);
     const text = readFileSync(join(repoRoot, "crates", "agentui", "src", "components", "connection.rs"), "utf8");
     // A generated module: compiled by the crate's build (cargo test), read here for its shape.
     assert.ok(!text.includes("todo!("));
@@ -121,20 +181,20 @@ describe("agentui's connection parts (area-shell.ts, api.json `rewrite`)", { ski
     assert.ok(text.includes(".on_layout(move |b: &Bounds<Points>| code_width.set(b.size.width.0))"));
     // The expand button: `aria-expanded` the Button's expanded state, `aria-controls` the address's ref.
     assert.ok(text.includes(".expanded(move || Some(whole.get()))") && text.includes(".accessibility_controls(Some(code))"));
-    const button = readFileSync(join(repoRoot, "crates", "agentui", "src", "ui", "button.rs"), "utf8");
+    const button = readFileSync(join(uiSrc, "ui", "button.rs"), "utf8");
     // `aria-pressed` a toggle's pressed state (crate::press), `aria-current` selected.
     assert.ok(button.includes(".pressed(props.pressed)") && button.includes(".selected(props.current)") && button.includes(".expanded(props.expanded)"));
     // The toast's swipes by place, each place's list (the row takes the one along the stack).
-    const toast = readFileSync(join(repoRoot, "crates", "agentui", "src", "ui", "toast.rs"), "utf8");
+    const toast = readFileSync(join(uiSrc, "ui", "toast.rs"), "utf8");
     assert.ok(/&\[\s*nsh_base::SwipeDirection::Down,\s*nsh_base::SwipeDirection::Right,?\s*\]/.test(toast));
-    // NavigationMenuContent: delegates to shell::navigation_menu for shared popup coordination (0ms hover switch while open, 50ms when closed).
-    const nav = readFileSync(join(repoRoot, "crates", "agentui", "src", "ui", "navigation_menu.rs"), "utf8");
-    assert.ok(nav.includes("crate::shell::navigation_menu::provide();"));
-    assert.ok(nav.includes("crate::shell::navigation_menu::content("));
-    assert.ok(nav.includes("crate::shell::navigation_menu::close_active();"));
+    // NavigationMenuContent: delegates to runtime::navigation_menu for shared popup coordination (0ms hover switch while open, 50ms when closed).
+    const nav = readFileSync(join(uiSrc, "ui", "navigation_menu.rs"), "utf8");
+    assert.match(nav, /crate::(?:runtime|shell)::navigation_menu::provide\(\);/);
+    assert.match(nav, /crate::(?:runtime|shell)::navigation_menu::content\(/);
+    assert.match(nav, /crate::(?:runtime|shell)::navigation_menu::close_active\(\);/);
     // A named group's state (`group-hover/menu-item:`) is nsh's named group variant, its marker
     // on the part that names it; `pointer-fine:` the desktop's idiom.
-    const sidebar = readFileSync(join(repoRoot, "crates", "agentui", "src", "ui", "sidebar.rs"), "utf8");
+    const sidebar = readFileSync(join(uiSrc, "ui", "sidebar.rs"), "utf8");
     assert.ok(sidebar.includes('.group_named("menu-item")'));
     assert.ok(sidebar.includes('.group_hover_named("menu-item", |s| s.opacity(1.0))'));
     assert.ok(sidebar.includes("props.show_on_hover.get() && matches!(idiom(), Idiom::Desktop)"));

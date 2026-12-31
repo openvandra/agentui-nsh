@@ -13,6 +13,10 @@ source of truth; this repository follows it one way.
 - **Source baselines:**
   - Component parity records ([parity.json](parity.json) and `parity/*.json`)
     track `agentui` `v0.1.59` (`7ef9e71`).
+  - The [Agent App Rail Labels](gallery/pages/rail-labels.tsx) gallery page
+    follows [openvandra/agentui](https://github.com/openvandra/agentui/tree/936d32bb228d96436f21c17c5ff3fd035f0b69fb)
+    (`v0.2.1`). Toggle **Show labels** to switch between the default 48pt
+    icon column and the 192pt column enabled by `<AgentApp railLabels>`.
   - The evaluated theme snapshot ([theme.json](theme.json) and
     `crates/agentui/src/theme/tokens.rs`) was generated from `agentui`
     `af666c4`.

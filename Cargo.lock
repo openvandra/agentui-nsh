@@ -57,6 +57,7 @@ name = "agentui-nsh"
 version = "0.1.43"
 dependencies = [
  "icu_normalizer",
+ "memchr",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
@@ -3391,8 +3392,8 @@ dependencies = [
 
 [[package]]
 name = "shadcn-nsh"
-version = "0.1.43"
-source = "git+https://github.com/openvandra/shadcn-nsh.git?tag=v0.1.43#3a57b5a0a2ed02fac0091d4ce317c0c1fe82ff5e"
+version = "0.1.44"
+source = "git+https://github.com/openvandra/shadcn-nsh.git?rev=521e7d48119356f9103d4f141771951928c6f07a#521e7d48119356f9103d4f141771951928c6f07a"
 dependencies = [
  "chrono",
  "nsh-base",

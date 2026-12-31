@@ -545,6 +545,13 @@
     ]
   },
   "src/components/ui/tabs.tsx": {
+    "rewrite": {
+      "TabsTrigger": {
+        "classes": {
+          "flex-1": "flex-auto"
+        }
+      }
+    },
     "siblings": {
       "owner": "TabsList",
       "parts": [
@@ -612,7 +619,7 @@
           "toggleSidebar": "() => { if (isMobile) { setOpenMobile(!openMobile) } else { setOpen(!open) } }"
         },
         "classes": {
-          "min-h-svh": "relative flex-1"
+          "min-h-svh": "relative flex-1 overflow-hidden"
         }
       },
       "Sidebar": {

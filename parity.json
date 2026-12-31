@@ -230,7 +230,7 @@
       "source": "src/components/agent-app/agent-app-rail.tsx",
       "status": "partial",
       "differences": [
-        "Rail areas use native links and actions. Link activation carries the address without browser modifier flags (nsh-base 0.8.1 src/link.rs:72-77)."
+        "Native links trigger the app’s navigation callback without browser modifier flags (nsh-base 0.8.1 src/link.rs:72-77)."
       ],
       "storyScenarios": [
         {
@@ -241,7 +241,7 @@
         {
           "story": "agent-app-rail:Routes",
           "status": "gap",
-          "evidence": "Native link activation reports the address. Browser modifier flags are outside the LinkEvent payload (nsh-base 0.8.1 src/link.rs:72-77)."
+          "evidence": "Native activation through onPress does not expose browser modifier flags (nsh-base 0.8.1 src/link.rs:72-77)."
         },
         {
           "story": "agent-app-rail:PlainSidebar",
@@ -267,6 +267,26 @@
           "story": "agent-app-rail:Brand",
           "status": "test",
           "evidence": "gallery/tests/rail-stories.test.tsx: Rail Brand tiles letters while the custom logo fills its own mark"
+        },
+        {
+          "story": "agent-app-rail:Labels",
+          "status": "test",
+          "evidence": "gallery/tests/rail-labels.test.tsx: Rail Labels moves the sidebar with the column and keeps the current area"
+        },
+        {
+          "story": "agent-app-rail:FoldedLabels",
+          "status": "test",
+          "evidence": "gallery/tests/rail-labels.test.tsx: Rail FoldedLabels opens the sheet at the column edge and restores the sidebar"
+        },
+        {
+          "story": "agent-app-rail:LongLabels",
+          "status": "test",
+          "evidence": "gallery/tests/rail-labels.test.tsx: Rail LongLabels hints only clipped names on hover and keyboard focus"
+        },
+        {
+          "story": "agent-app-rail:PhoneLabels",
+          "status": "test",
+          "evidence": "gallery/tests/rail-labels.test.tsx: Rail PhoneLabels keeps names below icons in the sheet and closes on navigation (headless phone idiom, skipped on macOS)"
         }
       ],
       "rust": {
@@ -277,6 +297,7 @@
           "AgentAppRailBrand",
           "AgentAppRailFooter",
           "AgentAppRailItem",
+          "AgentAppRailLabel",
           "AgentAppRailMenu"
         ],
         "face": [
@@ -286,6 +307,7 @@
         "evidence": [
           "gallery/tests/layout.test.tsx",
           "gallery/tests/phone-header-areas.test.tsx",
+          "gallery/tests/rail-labels.test.tsx",
           "gallery/tests/rail-menu-stories.test.tsx",
           "gallery/tests/rail-phone.test.tsx",
           "gallery/tests/rail-stories.test.tsx",
@@ -309,9 +331,10 @@
           "crates/agentui/tests/shell.rs"
         ],
         "differences": [
-          "Written by hand beside AgentApp. The rail is AgentApp's `rail` renderer, drawn where it shows: a 48pt column, or a bar at the sidebar's foot on a phone or with `railPlacement=\"sidebar\"` (AgentAppRailMenu); its parts learn their place from RailMode or, for a JS rail, from the layout.",
+          "In an inset layout without a titlebar, the rail uses the sidebar background to match the space around the main card in both open and collapsed states. The titlebar and plain layouts keep the frame background.",
+          "The column is 48pt wide by default and 192pt with railLabels. AgentAppRailLabel also supports custom triggers. Built-in items and folded controls show hints on hover or keyboard focus when the name is hidden or clipped.",
           "The bar's fit (one row, squeezed or wrapped; names or icons only) is crate::shell::rail_fit over each item's measured room and its name's width by the text engine.",
-          "AgentAppRailItem's `icon` is an IconName; with `href` it is an nsh-base Link opened by the app whose opening is its Press (the face calls `onClick` and `onPress`); `disabled` blocks buttons and links in both placements. Links omit `onNavigate` and modified clicks (nsh-base 0.8.1 link.rs:72-77). Pressed on a phone (not a switch with `pressed`), it closes the sidebar's sheet.",
+          "AgentAppRailItem takes an IconName. Items with href use nsh-base Link. On native columns, the app handles local paths through onClick or onPress so the destination does not add a second tooltip. External addresses and web anchors retain their destinations. The phone menu closes after navigation and stays open for toggles.",
           "AgentAppRailBrand's letters are `letters` (the face passes string children), drawn on a filled tile; else its `children` are the app's own mark, 24pt in a 32pt place."
         ]
       }
@@ -351,17 +374,17 @@
         {
           "story": "agent-app-sidebar-tree:MarkAtTheEnd",
           "status": "test",
-          "evidence": "gallery/tests/sidebar-row-actions.test.tsx: MarkAtTheEnd reveals More on keyboard focus and pointer hover without covering status checks the resting 12pt inset, keyboard menu access, dismissal and pointer reveal."
+          "evidence": "gallery/tests/sidebar-row-actions.test.tsx verifies that More takes the final slot on focus and hover. The title and preceding marks stay in place."
         },
         {
           "story": "agent-app-sidebar-tree:RowEndsInColumns",
           "status": "test",
-          "evidence": "gallery/tests/shell-row-columns.test.tsx: Tree RowEndsInColumns aligns project actions with conversation marks under hover, focus and touch. All eight mixed rows share the More, New/mark and status columns; the second column is 28 points from More."
+          "evidence": "gallery/tests/shell-row-columns.test.tsx verifies that More replaces the time on focus and hover, keeping the status and location marks aligned. The two project actions are 28pt apart."
         },
         {
           "story": "agent-app-sidebar-tree:RowEndsInColumnsRightToLeft",
           "status": "test",
-          "evidence": "gallery/tests/shell-row-columns.test.tsx: Tree RowEndsInColumnsRightToLeft aligns project actions with conversation marks under hover, focus and touch. All eight mixed rows share the More, New/mark and status columns; the second column is 28 points from More."
+          "evidence": "gallery/tests/shell-row-columns.test.tsx checks the mirrored order of status, location mark and time. The title keeps its width when More appears."
         },
         {
           "story": "agent-app-sidebar-groups:ProjectMode",
@@ -429,6 +452,7 @@
           "gallery/tests/phone-header-areas.test.tsx",
           "gallery/tests/phone-pane.test.tsx",
           "gallery/tests/phone-sidebar-actions.test.tsx",
+          "gallery/tests/rail-labels.test.tsx",
           "gallery/tests/rail-menu-stories.test.tsx",
           "gallery/tests/rail-phone.test.tsx",
           "gallery/tests/rail-stories.test.tsx",
@@ -468,6 +492,7 @@
           "gallery/tests/sidebar-open-count.test.tsx",
           "gallery/tests/sidebar-options-stories.test.tsx",
           "gallery/tests/sidebar-row-actions.test.tsx",
+          "gallery/tests/sidebar-status-alignment.test.tsx",
           "gallery/tests/sidebar-status-columns.test.tsx",
           "gallery/tests/sidebar-stories.test.tsx",
           "gallery/tests/titlebar-pane-stories.test.tsx",
@@ -481,7 +506,9 @@
           "Folds are FoldProvider's Rust store (keys `<id>:project`, `<id>:children`, `<id>:group`), else AgentApp's or the sidebar's own; arriving at `current` opens the projects and parents that hold it once.",
           "Search binds Meta+K and Ctrl+K window-wide, over a focused editor too; the hint shows the OS's key.",
           "AgentAppAreaSidebar takes sections of `{ id, label, items }`, an item's node icon drawn by `renderIcon`, a row's activation the Select(item id) event (the face calls each item's `onSelect`); no `title`. AgentAppSidebarTitle takes `title` and `chevron` with Press (the face maps children, `label` and `onClick`). AgentAppConversationRow takes `href` as an address, `hasNavigate`/`hasMenu` flags, `menu` as a slot and `menuLabel` as text (the face calls agentui's functions).",
-          "SidebarEdge is agentui's (the TSX library had none): AgentApp's sidebar edge, adjustable and named by its width; dragged (a touch responder), pressed or Enter/Space toggles, arrows by 16pt (64 with Shift), Home and End. Outside an AgentApp it is the ui sidebar's rail."
+          "SidebarEdge is agentui's (the TSX library had none): AgentApp's sidebar edge, adjustable and named by its width; dragged (a touch responder), pressed or Enter/Space toggles, arrows by 16pt (64 with Shift), Home and End. Outside an AgentApp it is the ui sidebar's rail.",
+          "The folded desktop sheet starts after the visible rail and safe area inset. Its width is 75% of the window, capped at 384pt and the available space.",
+          "The native list reserves a shared time column of 36 to 96pt. Longer timestamps truncate to leave room for titles and fold controls."
         ]
       }
     },
@@ -1076,6 +1103,7 @@
           "gallery/tests/phone-header-areas.test.tsx",
           "gallery/tests/phone-pane.test.tsx",
           "gallery/tests/phone-sidebar-actions.test.tsx",
+          "gallery/tests/rail-labels.test.tsx",
           "gallery/tests/rail-menu-stories.test.tsx",
           "gallery/tests/rail-phone.test.tsx",
           "gallery/tests/rail-stories.test.tsx",
@@ -1133,7 +1161,8 @@
           "agentui's part names as test ids (`agent-app-dock`, `agent-app-start`, `agent-app-panel`, `agent-app-titlebar` ...; the TSX library's `app-dock`, `app-start` ...) and labels (a panel's Expand, Collapse, Close; the TSX library's Expand panel, Restore panel, Close panel).",
           "agentui's skip link (`labels.skip`, an nsh-base Link opened by the app) is the first stop and focuses the main area, which is a named group: nsh-core 0.8.1's AccessibilityRole has no main role (props.rs:33).",
           "Book and tabletop layouts follow nsh's `reserved_regions()` (a Division hinge), checked headless with region fixtures only; the phone's top safe area and bottom inset (`pb-safe-or-2`) and the keyboard's height are AgentApp's.",
-          "Rust apps use AgentAppWindow with a hidden system titlebar. JS apps declare Window from nsh/desktop with titleBar={{ style: 'hidden' }} around AgentApp so mount recognizes the window."
+          "Rust apps use AgentAppWindow with a hidden system titlebar. JS apps declare Window from nsh/desktop with titleBar={{ style: 'hidden' }} around AgentApp so mount recognizes the window.",
+          "The railLabels option follows openvandra/agentui v0.2.1. The column width participates in sidebar folding, panel fit and titlebar placement. Phones and railPlacement=\"sidebar\" use the menu. Book layouts retain the narrow column."
         ]
       }
     },
@@ -3787,15 +3816,19 @@
           "CodeBlock"
         ],
         "evidence": [
+          "gallery/tests/code-auto.test.tsx",
           "gallery/tests/code-block-variants.test.tsx",
+          "gallery/tests/code-chunks.test.tsx",
           "gallery/tests/code-fold-frame.test.tsx",
           "gallery/tests/code-line-variants.test.tsx",
           "gallery/tests/code-numbers.test.tsx",
           "gallery/tests/code-reading.test.tsx",
+          "gallery/tests/code-reveal-inset.test.tsx",
           "gallery/tests/code-scrolled.test.tsx",
           "gallery/tests/code-touch.test.tsx",
           "gallery/tests/shell-running-screen.test.tsx",
-          "crates/agentui/tests/code_block.rs"
+          "crates/agentui/tests/code_block.rs",
+          "crates/agentui/tests/frame_budget.rs"
         ],
         "differences": [
           "agentui's composition (CodeBlock, header, title, actions, content, lines, rest, footer); the TSX face maps the TSX library's single component onto it.",
@@ -3804,7 +3837,8 @@
           "agentui's padding: 8pt over the code under a header, 12pt otherwise and under it (the TSX library had 8 and 8): a folded block of 12 lines is 260pt, a one-line block without a header 46pt; the tests read agentui's.",
           "The folded box is `<id>:content` (agentui's pre), its code `<id>:code`; numbered text's numbers `<id>:numbers`, the code beside them `<id>:code`.",
           "The language prop selects Rust syntax highlighting. Custom renderLine content supplies its own spans.",
-          "`labels.lines` is a function TSX cannot give Rust: the face gives the count as text (`countLabel`)."
+          "`labels.lines` is a function TSX cannot give Rust: the face gives the count as text (`countLabel`).",
+          "The chunked renderer indexes long sources once. Wrapped numbered rows use plain text until search or highlighting needs spans. Only the reveal target measures its scroll offset."
         ]
       }
     },
@@ -6150,7 +6184,7 @@
         {
           "story": "WithForm",
           "status": "test",
-          "evidence": "gallery/tests/dialog.test.tsx: dialog form announces description focuses input and restores trigger (Close); controlled dialog can veto close button Escape and backdrop covers cancellation requests."
+          "evidence": "gallery/tests/dialog.test.tsx covers initial focus, explicit input focus, Tab order, description, focus restoration and cancellation of dismissal."
         },
         {
           "story": "ScrollableContent",
@@ -6247,16 +6281,19 @@
         ],
         "evidence": [
           "gallery/tests/dialog.test.tsx",
+          "gallery/tests/backdrop-tint.test.tsx",
           "gallery/tests/dialog-phone.test.tsx",
           "gallery/tests/dialog-constraints.test.tsx",
           "gallery/tests/dialog-reader.test.tsx",
           "gallery/tests/nested-overlays.test.tsx",
           "gallery/tests/alert-dialog.test.tsx",
-          "crates/agentui/tests/dialogs.rs"
+          "crates/agentui/tests/dialogs.rs",
+          "crates/agentui/tests/ui_primitives.rs"
         ],
         "differences": [
           "Dialog holds its optional trigger (api.json held: dialog): the Root's open state and the trigger in DialogContent's component; no Root, Trigger, Portal or Overlay parts. Its content is made each time it opens.",
-          "On nsh-base's dialog layer (`nsh_base::dialog()`, no look of its own): agentui's backdrop (`bg-overlay`, the index.css dark tint) and popup on it; the layer keeps the keyboard focus and screen readers inside and gives the focus back as it goes; Escape and a press on the backdrop close it.",
+          "The native dialog layer contains and restores focus. Desktop dialogs focus the first enabled tab stop unless the app sets focus. Touch dialogs leave initial focus to the app to avoid opening the keyboard.",
+          "The default backdrop uses bg-overlay with a 4pt blur. An opaque mask on macOS keeps the system material from adding another tint.",
           "The popup's placing classes (`fixed top-1/2 left-1/2 -translate-*`, `inset-8`, `max-sm:bottom-0`) are the layer's place (crate::popup::ModalPlace): centred 1rem in, a wide one 2rem from top and bottom, a full one filling the window 2rem in, on a phone a sheet across the bottom or the whole screen.",
           "The popup scrolls with a sticky footer. gallery/tests/dialog.test.tsx checks footer bounds and position across scrolling on a native host.",
           "Fixtures use agentui's composition (DialogHeader, DialogTitle, DialogDescription, DialogFooter children; `closeLabel`) in place of the TSX library's title, description, footer and labels props; `testID` names the popup (`:panel`, `:body` gone), the backdrop keeps `:backdrop`. agentui's title line is 16pt (`leading-none`): the close button's middle meets it 8pt down, not 12 (dialog-reader).",
@@ -8119,6 +8156,7 @@
         ],
         "differences": [
           "On nsh-base's TextView (its incremental Markdown reader), agentui's prose as the parts' classes; fenced code is agentui's CodeBlock, colored by agentui's highlighter on syntect (crate::conversation::highlight).",
+          "Inline code uses a padded, rounded text background to preserve selection and wrapping. Native TextBackground has no inset stroke (nsh-core 0.8.1 src/text.rs). Quotes use a 4pt leading rule and 16pt inset in both writing directions.",
           "Streaming, an open fence at the end is a code block of its own that grows in place; an open `mermaid` fence is its code until it closes.",
           "Headings are agentui's: a plugin reads them as custom nodes shown as a header of their level (plus `headingOffset`, at most 6), named by their words, spaced by what comes before (first, after a heading, after a rule). An implementation choice: TextView's own headings take classes by level (nsh-base-0.8.1 src/text_view/parts.rs:75-88), but agentui's carry ids, refs for the outline and that spacing. `observeHeadings` reports them (`Headings`), and the ref measures them and scrolls to one; a MessageOutline around it finds them itself.",
           "A parsed `document`, find (`findMatch`, `findQuery`/`findActive`), the streaming caret, math, links (TextView's opening, `links=\"report\"` with `LinkPress`, `linkProtocols`, `renderLink`, `linkIcon`, chips), footnote sources, long unbroken runs and tables run in Rust. A TSX `linkIsChip` predicate is evaluated by the face over the source's URLs (`chipUrls`): a component's props are values, renderers, slots, children or items (nsh-core-0.8.1 src/element/component.rs:215-229; a renderer only returns an element, src/element/renderer.rs:25-31), so no TSX function returning a value reaches Rust.",
@@ -9566,7 +9604,7 @@
         ],
         "differences": [
           "The TSX library's Select shape (items, value, defaultValue, placeholder, disabled, invalid, size, Change, OpenChange) on nsh-base's select (api.json native: native-select): a Rust component cannot read `<option>` children.",
-          "The trigger is agentui's `<select>` classes with its wrapper's (`has-[select:disabled]:` its own disabled:, `w-fit`) and the UnfoldMore icon; the list is nsh-base's own, the platform's pop-up list (agentui's options take the system's colors), over the trigger on macOS.",
+          "The trigger keeps agentui's select styles and UnfoldMore icon. The nsh-base list shares Select's themed surface, rows and check column. It can open over the trigger on macOS.",
           "Its fields are agentui's Field, which describes nothing (native-select, invalid-controls).",
           "Generated by tools/tsx2rs from agentui's React source."
         ]

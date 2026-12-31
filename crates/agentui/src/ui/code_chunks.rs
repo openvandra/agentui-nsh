@@ -72,6 +72,15 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
     let sm = move || props.size.get() == CodeBlockSize::Sm;
     let numbered = move || props.line_numbers.get();
     let terms = props.search_terms;
+    // One subscription per chunk instead of a span tree per plain line.
+    let plain_rows = computed(move || {
+        props.wrap.get()
+            && numbered()
+            && props
+                .language
+                .with(|l| l.as_ref().is_none_or(|s| s.is_empty()))
+            && terms.with(|ts| ts.iter().all(|term| term.is_empty()))
+    });
     let tid = untracked(|| props.test_id.get().map(|s| s.to_string()));
 
     let chunks = signal(Vec::<Chunk>::new());
@@ -236,7 +245,7 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
                 SharedString::from(out)
             };
             let row_tid = row_tid.clone();
-            let build_chunk = move |base: Option<String>, chunk_start: usize| {
+            let build_chunk = move |base: Option<String>, chunk_start: usize, plain: bool| {
                 let chunk_id = base.as_ref().map(|b| format!("{b}:chunk-{chunk_start}"));
                 let gutter_id = base.as_ref().map(|b| format!("{b}:gutter-{chunk_start}"));
                 let code_id = base.as_ref().map(|b| format!("{b}:code-{chunk_start}"));
@@ -275,58 +284,50 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
                                     let r_id = base_for_rows
                                         .as_ref()
                                         .map(|b| format!("{b}:row-{abs_line}"));
-                                    let row_ref = element_ref();
-                                    let revealed = Rc::new(Cell::new(false));
-                                    let revealed_effect = revealed.clone();
-                                    effect(move || {
-                                        if props.reveal_line.get() == Some(abs_line) {
-                                            revealed_effect.set(false);
-                                            if row_ref.node().is_some() {
-                                                revealed_effect.set(true);
-                                                row_ref.reveal(
-                                                    RevealOptions::default()
-                                                        .vertical(ScrollAlignment::Start)
-                                                        .animated(false),
-                                                );
-                                            }
-                                        } else {
-                                            revealed_effect.set(false);
-                                        }
-                                    });
-                                    let revealed_layout = revealed.clone();
+                                    let code = if plain {
+                                        text(move || line.with(|l| l.1.text().clone()))
+                                    } else {
+                                        text("").child(highlight::code_line_spans_marked(
+                                            move || line.with(|l| l.1.clone()),
+                                            move || terms.get(),
+                                        ))
+                                    };
                                     view()
                                         .relative()
                                         .flex_row()
                                         .min_w_0()
                                         .when_some(r_id, |v, id| v.test_id(&id))
-                                        .child(
-                                            view()
-                                                .element_ref(&row_ref)
-                                                .absolute()
-                                                .left_0()
-                                                .right_0()
-                                                .bottom_0()
-                                                .pointer_events(PointerEvents::None)
-                                                .on_layout(move |_: &Bounds<Points>| {
-                                                    if props.reveal_line.get_untracked()
-                                                        == Some(abs_line)
-                                                        && !revealed_layout.get()
-                                                    {
-                                                        revealed_layout.set(true);
-                                                        row_ref.reveal(
-                                                            RevealOptions::default()
-                                                                .vertical(ScrollAlignment::Start)
-                                                                .animated(false),
-                                                        );
-                                                    }
-                                                })
-                                                .style_with(move |s| {
-                                                    let inset =
-                                                        props.reveal_inset.get().unwrap_or(0.0)
-                                                            as f32;
-                                                    s.top(px(-inset))
-                                                }),
-                                        )
+                                        // Only the search target needs a layout probe. Mount it
+                                        // again on a later reveal, after the row has its height.
+                                        .child(when(
+                                            move || props.reveal_line.get() == Some(abs_line),
+                                            move || {
+                                                let row_ref = element_ref();
+                                                let revealed = Cell::new(false);
+                                                view()
+                                                    .element_ref(&row_ref)
+                                                    .absolute()
+                                                    .left_0()
+                                                    .right_0()
+                                                    .bottom_0()
+                                                    .pointer_events(PointerEvents::None)
+                                                    .top(move || {
+                                                        px(-props.reveal_inset.get().unwrap_or(0.0)
+                                                            as f32)
+                                                    })
+                                                    .on_layout(move |_: &Bounds<Points>| {
+                                                        if !revealed.replace(true) {
+                                                            row_ref.reveal(
+                                                                RevealOptions::default()
+                                                                    .vertical(
+                                                                        ScrollAlignment::Start,
+                                                                    )
+                                                                    .animated(false),
+                                                            );
+                                                        }
+                                                    })
+                                            },
+                                        ))
                                         .child(
                                             text(move || {
                                                 SharedString::from(format!(
@@ -347,12 +348,7 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
                                                 )
                                             }),
                                         )
-                                        .child(text("").flex_1().min_w_0().child(
-                                            highlight::code_line_spans_marked(
-                                                move || line.with(|l| l.1.clone()),
-                                                move || terms.get(),
-                                            ),
-                                        ))
+                                        .child(code.flex_1().min_w_0())
                                 },
                             ))
                             .into_element()
@@ -432,7 +428,7 @@ pub fn CodeChunks(props: CodeChunksProps) -> impl IntoElement {
                 })
                 .into_element()
             };
-            dynamic(move || build_chunk(row_tid.clone(), start())).into_element()
+            dynamic(move || build_chunk(row_tid.clone(), start(), plain_rows.get())).into_element()
         },
     )
     .keys(move || chunks.with(|cs| cs.iter().map(|c| c.start as i64).collect::<Vec<_>>()))

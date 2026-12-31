@@ -105,6 +105,16 @@ for (const name of ["Compact", "Icons", "Facts"]) {
     }
   });
 }
+test("Project keeps a running status inside the conversation row", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 800 });
+  await app.press("id:page:agent-app-project");
+  const running = app.layout("id:conversation-row:review")!,
+    idle = app.layout("id:conversation-row:plan")!;
+  expect(running.x).toBe(idle.x);
+  expect(running.width).toBe(idle.width);
+  const mark = app.layout("id:conversation-row:review >> role:image[Running]")!;
+  expect(mark.x + mark.width).toBeLessThan(running.x + running.width);
+});
 test("Project ProjectRowActions routes separately from pin and menu", async () => {
   const app = await story("Actions");
   expect(app.count("text:What the agent reads first in this project.")).toBe(1);

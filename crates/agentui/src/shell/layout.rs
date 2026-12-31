@@ -5,6 +5,8 @@
 
 /// The rail's width: shadcn's `--sidebar-width-icon`, 3rem.
 pub const RAIL_WIDTH: f64 = 48.0;
+/// The app's column with names beside its icons.
+pub const LABELLED_RAIL_WIDTH: f64 = 192.0;
 /// The sidebar's width at first.
 pub const SIDEBAR_WIDTH: f64 = 240.0;
 /// On a touch screen 28pt more: rows are larger.
@@ -63,6 +65,8 @@ pub struct LayoutInput {
     pub area: Option<f64>,
     /// The app gives a rail (`rail`).
     pub rail: bool,
+    /// Show names beside the icons in the app's column.
+    pub rail_labels: bool,
     /// `railPlacement="sidebar"`.
     pub rail_in_sidebar: bool,
     /// The sidebar's width as dragged or kept (unclamped).
@@ -115,11 +119,15 @@ impl LayoutInput {
         pixels.max(self.min_sidebar).min(self.max_sidebar).round()
     }
 
-    fn column_width(&self) -> f64 {
-        if !self.rail_in_sidebar && self.rail {
-            RAIL_WIDTH
-        } else {
+    /// Include the folded sidebar's utility column when measuring its sheet
+    /// or the room for a panel with the sidebar out of the way.
+    pub(crate) fn column_width(&self, folded: bool) -> f64 {
+        if self.phone || self.rail_in_sidebar || !(self.rail || folded) {
             0.0
+        } else if self.rail && self.rail_labels && self.book.is_none() {
+            LABELLED_RAIL_WIDTH
+        } else {
+            RAIL_WIDTH
         }
     }
 
@@ -129,11 +137,7 @@ impl LayoutInput {
         let Some(area) = self.area else {
             return f64::INFINITY;
         };
-        let rail = if !self.rail_in_sidebar && (self.rail || sidebar_width == 0.0) {
-            RAIL_WIDTH
-        } else {
-            0.0
-        };
+        let rail = self.column_width(sidebar_width == 0.0);
         area - rail - GUTTER - sidebar_width - panel_width
     }
 
@@ -155,7 +159,7 @@ impl LayoutInput {
         let book = !self.phone && self.book.is_some();
         let compact = match (self.area, self.min_touch_main) {
             (Some(area), Some(touch)) if !self.phone && !book && self.coarse => {
-                let left = area - self.column_width() - GUTTER - self.min_sidebar;
+                let left = area - self.column_width(false) - GUTTER - self.min_sidebar;
                 left < self.min_main && left >= touch
             }
             _ => false,
@@ -171,7 +175,7 @@ impl LayoutInput {
         };
         let (pinned_width, pinned_end) = match (pinned, self.book, self.area) {
             (true, Some(screens), Some(_)) => (
-                Some((screens.start + pinned_inset - self.column_width()).max(0.0)),
+                Some((screens.start + pinned_inset - self.column_width(false)).max(0.0)),
                 Some((screens.start - screens.hinge + 2.0 * pinned_inset).max(0.0)),
             ),
             _ => (None, None),
@@ -227,6 +231,7 @@ mod tests {
             coarse: false,
             area: Some(area),
             rail: false,
+            rail_labels: false,
             rail_in_sidebar: false,
             width: SIDEBAR_WIDTH,
             min_sidebar: 208.0,
@@ -238,6 +243,46 @@ mod tests {
             book: None,
             sidebar_inset: None,
         }
+    }
+
+    #[test]
+    fn labelled_rail_reserves_room_for_the_sidebar_and_panels() {
+        let mut i = input(912.0);
+        i.rail = true;
+        assert!(!i.compute().folded);
+        assert!(i.fits_beside(PanelWidth::Points(200.0)));
+        i.rail_labels = true;
+        assert!(i.compute().folded);
+        assert!(!i.fits_beside(PanelWidth::Points(200.0)));
+        assert_eq!(i.panel_room(0.0), 104.0);
+        i.coarse = true;
+        assert!(i.compute().compact && !i.compute().folded);
+        i.coarse = false;
+        i.area = Some(1016.0);
+        assert!(!i.compute().folded);
+        assert_eq!(i.compute().shown_width, 208.0);
+    }
+
+    #[test]
+    fn labels_only_widen_an_app_column_on_a_single_screen() {
+        let mut i = input(912.0);
+        i.rail_labels = true;
+        assert_eq!(i.column_width(false), 0.0);
+        assert_eq!(i.column_width(true), RAIL_WIDTH);
+        i.rail = true;
+        i.rail_in_sidebar = true;
+        assert_eq!(i.column_width(true), 0.0);
+        i.rail_in_sidebar = false;
+        i.phone = true;
+        assert_eq!(i.column_width(false), 0.0);
+        i.phone = false;
+        i.book = Some(Segments {
+            hinge: 450.0,
+            start: 462.0,
+        });
+        i.sidebar_inset = Some(false);
+        assert_eq!(i.column_width(false), RAIL_WIDTH);
+        assert_eq!(i.compute().pinned_width, Some(414.0));
     }
 
     #[test]

@@ -10,9 +10,9 @@ import {
 } from "agentui/native";
 import { mount, platform, signal, View } from "nsh";
 
-function makeProjects(toggleStatus: "running" | undefined): AppSidebarProject[] {
+function makeProjects(toggleStatus: "running" | undefined, longTime: boolean): AppSidebarProject[] {
   // Covers all sidebar row combinations:
-  // - folded parent (idle) with deep waiting subconversation -> rollup on rightmost column
+  // - folded parent (idle) with a waiting subconversation -> rollup in the status column
   // - folded parent with own running status + deep waiting subconversation -> own status wins
   // - folded parent with viewed child error (localStatus) -> no rollup on parent, error stays on child when expanded
   // - running long title, selected idle row, plain idle row, unread row, 3-level nested rows, toggleable row
@@ -150,7 +150,7 @@ function makeProjects(toggleStatus: "running" | undefined): AppSidebarProject[] 
           id: "folded-timed",
           title: "Folded parent with wide timestamp",
           icon: "Robot01",
-          time: "12/28 18:30",
+          time: longTime ? "Wednesday, September 30 at 18:30" : "12/28 18:30",
           status: "waiting",
           children: [
             { id: "timed-child-1", title: "Older step one", icon: "Robot01", stoppedMs: 1 },
@@ -178,6 +178,7 @@ function makeProjects(toggleStatus: "running" | undefined): AppSidebarProject[] 
 mount(() => {
   const currentId = signal("selected-idle");
   const toggleStatus = signal<"running" | undefined>(undefined);
+  const longTime = signal(false);
   return (
     <FoldProvider>
       <AgentApp
@@ -195,7 +196,7 @@ mount(() => {
             addable
             newConversations
             current={{ conversation: currentId() }}
-            projects={makeProjects(toggleStatus())}
+            projects={makeProjects(toggleStatus(), longTime())}
             labels={{ moreConversations: "{n} more conversations" }}
             onSelect={({ target }) => {
               if (target.conversation) currentId.set(target.conversation);
@@ -222,6 +223,9 @@ mount(() => {
           </Button>
           <Button testID="outside-target" onPress={() => {}}>
             Outside
+          </Button>
+          <Button testID="toggle-time" onPress={() => longTime.set(!longTime())}>
+            Toggle timestamp format
           </Button>
         </View>
       </AgentApp>
