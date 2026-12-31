@@ -23,6 +23,7 @@ phoneTest("PhoneHeaderAndAreas centers the title above its project and closes af
   const box = app.layout(areas)!;
   expect(844 - box.y - box.height).toBeLessThan(16);
   await app.press(`${areas} >> role:button[Files]`);
+  await app.waitFor("role:dialog", { state: "gone" });
   expect(app.count("role:dialog")).toBe(0);
   expect(app.count("role:header[Files]")).toBe(1);
 });

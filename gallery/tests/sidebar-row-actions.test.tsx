@@ -5,11 +5,13 @@ test("MarkAtTheEnd reveals More on keyboard focus and pointer hover without shif
   const app = await open("fixtures/sidebar-row-actions.tsx", { platform: "macos", width: 1000, height: 800 });
   const row = "role:button[Review app · Running]",
     more = "role:button[More for Review app]";
+  await app.press("role:button[Outside]");
   expect(app.count(more)).toBe(0);
   const resting = app.layout("label:Running")!;
   const bounds = app.layout(row)!;
   expect(bounds.x + bounds.width - resting.x - resting.width).toBeLessThanOrEqual(12);
   await app.keyboard.press("tab");
+  await app.waitFor(more);
   expect(app.count(more)).toBe(1);
   const status = app.layout("label:Running")!;
   expect(status.x).toBe(resting.x);
