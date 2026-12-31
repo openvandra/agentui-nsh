@@ -2463,6 +2463,12 @@ fn ShortcutModes() -> impl IntoElement {
                 .on_press(move || follow_up.set(ComposerFollowUp::Queue))
                 .child(text("QueueDefault")),
         )
+        .child(
+            view()
+                .test_id("set-send")
+                .on_press(move || follow_up.set(ComposerFollowUp::Send))
+                .child(text("SendDefault")),
+        )
 }
 
 #[test]
@@ -2500,6 +2506,14 @@ fn option_enter_breaks_line_and_mod_enter_mode_uses_shift_to_flip_follow_up() {
     app.press_key("meta+shift+enter").unwrap();
     app.wait_for("Sent: Urgent").unwrap();
     app.wait_for("Mode: Steer true").unwrap();
+
+    // Running with follow_up == Send preserves interrupt=true on modified submit.
+    app.press("id:set-send").unwrap();
+    app.type_text("id:composer:editor", "InterruptSend")
+        .unwrap();
+    app.press_key("meta+shift+enter").unwrap();
+    app.wait_for("Sent: InterruptSend").unwrap();
+    app.wait_for("Mode: Send true").unwrap();
 }
 
 #[test]

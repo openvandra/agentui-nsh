@@ -2863,17 +2863,13 @@ pub fn Composer(props: ComposerProps, cx: Scope<ComposerEvent>) -> impl IntoElem
             let running = untracked(|| status.get()) == ComposerStatus::Running;
             let edits = untracked(|| editing.get()) != ComposerEditing::None;
             let mode = untracked(|| follow_up.get());
-            let (interrupt, follow_up) = match (running && !edits, mode, how) {
-                (false, _, SubmitMode::Interrupt) => (true, ComposerFollowUp::Send),
-                (false, _, _) | (_, ComposerFollowUp::Send, _) => (false, ComposerFollowUp::Send),
-                (true, ComposerFollowUp::Queue, SubmitMode::Interrupt) => {
-                    (true, ComposerFollowUp::Steer)
-                }
-                (true, ComposerFollowUp::Steer, SubmitMode::Interrupt) => {
-                    (true, ComposerFollowUp::Queue)
-                }
-                (true, _, SubmitMode::Queue) => (false, ComposerFollowUp::Queue),
-                (true, m, SubmitMode::Default) => (false, m),
+            let interrupt = how == SubmitMode::Interrupt;
+            let follow_up = match (running && !edits, mode, how) {
+                (false, _, _) | (_, ComposerFollowUp::Send, _) => ComposerFollowUp::Send,
+                (true, ComposerFollowUp::Queue, SubmitMode::Interrupt) => ComposerFollowUp::Steer,
+                (true, ComposerFollowUp::Steer, SubmitMode::Interrupt) => ComposerFollowUp::Queue,
+                (true, _, SubmitMode::Queue) => ComposerFollowUp::Queue,
+                (true, m, SubmitMode::Default) => m,
             };
             cx.emit(ComposerEvent::Submit(ComposerSubmission {
                 value: message,
