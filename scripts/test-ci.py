@@ -1,6 +1,7 @@
 """Exercise scope fallbacks and the public privacy rules with synthetic inputs."""
 
 import os
+import itertools
 from pathlib import Path
 import runpy
 import subprocess
@@ -21,6 +22,27 @@ class Checks(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_EVENT_NAME=event, BASE=base, TIP="tip"), \
                 patch.object(subprocess, "check_output", side_effect=responses):
             return classify()
+
+    def test_linux_only_gate(self):
+        workflow = Path(".github/workflows/ci.yml").read_text()
+        for path in Path(".github/workflows").glob("*.y*ml"):
+            self.assertNotRegex(path.read_text(), r"(?i)macos-|self-hosted")
+        self.assertIn("needs: [policy, linux, darwin-build]", workflow)
+        self.assertIn("if: always()", workflow)
+        gate = workflow.split("  required:\n", 1)[1]
+        script = gate.split("        run: |\n", 1)[1]
+        script = "\n".join(line[10:] for line in script.splitlines())
+        states = ("success", "skipped", "failure", "cancelled")
+        for scope, policy, linux, darwin in itertools.product(
+                ("full", "docs", "invalid"), states, states, states):
+            result = subprocess.run(["bash", "-e", "-c", script],
+                                    env={**os.environ, "POLICY": policy, "SCOPE": scope,
+                                         "LINUX": linux, "DARWIN_BUILD": darwin},
+                                    capture_output=True)
+            expected = "success" if scope == "full" else "skipped"
+            passes = scope != "invalid" and policy == "success" and linux == darwin == expected
+            self.assertEqual(result.returncode == 0, passes,
+                             (scope, policy, linux, darwin))
 
     def test_docs(self):
         doc = delta(b"README.md") + delta(b"docs/usage.md")

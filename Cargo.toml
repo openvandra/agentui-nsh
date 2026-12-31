@@ -18,14 +18,13 @@ workspace = true
 nsh-core.workspace = true
 nsh-base.workspace = true
 nsh-macros = "=0.8.1"
-nsh-i18n = "=0.8.1"
+shadcn-nsh = { git = "https://github.com/openvandra/shadcn-nsh.git", tag = "v0.1.43", default-features = false, features = ["calendar"] }
 # agentui's regular expressions (crate::js::Pattern): already in nsh's tree.
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 # NFKC for the folder picker's matching (agentui's `normalize("NFKC")`):
 # already in nsh's tree.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1"
-chrono = { version = "0.4", default-features = false }
 # Syntax colors (crate::conversation::highlight): syntect and bat's syntaxes,
 # with nsh-base's features, so the build shares nsh-base's copies.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }
@@ -40,6 +39,12 @@ serde_json = { version = "1", features = ["preserve_order"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFLocale", "CFStringTokenizer"] }
 
 [features]
+default = ["reexport-shadcn-native"]
+# Register `shadcn-nsh` UI controls inside `agentui/native` for zero-change
+# legacy TSX apps. Disable (`default-features = false`) when a TSX app also
+# links `shadcn/native` directly, because `nsh-engine 0.8.1` panics if the
+# same Rust Component `TypeId` is registered by two native modules.
+reexport-shadcn-native = []
 runner-parity = []
 
 [dev-dependencies]

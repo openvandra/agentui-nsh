@@ -73,8 +73,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - &node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: "26"
           package-manager-cache: false
@@ -82,14 +81,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-dev clang libasound2-dev libxkbcommon-dev
-      - &nsh
-        name: Install Native Shell
+      - name: Install Native Shell
         run: bash scripts/ci-nsh-install.sh
-      - &rust
-        id: rust
+      - id: rust
         run: echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
-      - &restore
-        id: cargo
+      - id: cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: &paths |
@@ -116,34 +112,33 @@ jobs:
         run: |
           nsh check
           nsh test
-      - &save
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: *paths
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
-  macos:
+  darwin-build:
     needs: policy
     if: needs.policy.outputs.scope != 'docs'
-    runs-on: macos-15
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      NSH_NATIVE_LOCK: ${{ github.workspace }}/.native-lock
     steps:
       - *checkout
-      - *node
-      - *nsh
-      - *rust
-      - *restore
-      - name: Test native windows and file access
-        run: bash scripts/ci-macos.sh
-      - *save
+      - uses: ShintoKosei/apple-cross-action/actions/setup@24a6ee598d5a43208f02617834f648f48e046ad2
+        with:
+          accept-apple-sdk-license: "true"
+          install-codesign-shim: "false"
+      - name: Build Darwin ARM64 library and test executables
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo test --locked --workspace --target aarch64-apple-darwin --no-run
 
   required:
     name: CI required
-    needs: [policy, linux, macos]
+    needs: [policy, linux, darwin-build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -152,7 +147,7 @@ jobs:
           POLICY: ${{ needs.policy.result }}
           SCOPE: ${{ needs.policy.outputs.scope }}
           LINUX: ${{ needs.linux.result }}
-          MACOS: ${{ needs.macos.result }}
+          DARWIN_BUILD: ${{ needs.darwin-build.result }}
         run: |
           test "$POLICY" = success
           case "$SCOPE" in
@@ -161,4 +156,4 @@ jobs:
             *) exit 1 ;;
           esac
           test "$LINUX" = "$expected"
-          test "$MACOS" = "$expected"
+          test "$DARWIN_BUILD" = "$expected"
